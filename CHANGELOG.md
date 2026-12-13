@@ -4,6 +4,41 @@ All notable changes to `dskripchenko/php-pdf` are documented in this file.
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/);
 versioning follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.29.0] — 2026-12-13
+
+### Changed
+- Rendering is faster and uses less memory; output is the same bytes as
+  before, except as noted below. A 100-page invoice of tables renders about
+  4× faster in half the memory, an HTML article and SVG dashboards about
+  1.8× faster; long text in an embedded font takes a fraction of the
+  memory.
+  - A document that never shows the page total (`Field::totalPages()`,
+    `NUMPAGES`) is laid out once instead of twice. When the total appears
+    only in headers and footers, they are drawn again with the real count
+    in place; a second pass still runs when the total is in the body, when
+    a header or footer would take another height, or when the redraw would
+    add an annotation or a resource.
+  - Text widths are cached for the length of a render, top-aligned cells
+    are no longer measured twice, and elements without a style share one
+    default style instead of a copy each.
+  - SVG composes nested transforms into one matrix and takes inherited
+    properties from the tree walk instead of an XPath query per shape.
+    Coordinates can differ from before in the fourth decimal.
+  - Text in an embedded font below U+0590 (Latin, Greek, Cyrillic) is
+    decoded without the shaping scans, and drawn text goes from codepoints
+    to glyph ids without filling the glyph cache.
+
+### Added
+- `RunStyle::default()`, `ParagraphStyle::default()` and
+  `CellStyle::default()` give the shared all-defaults style. The `$style`
+  parameters of `Run`, `Paragraph`, `Cell` and the `Field` factories accept
+  `null` for it; omitting them works as before.
+- `KerningTable::lookupRun()` gives the kerning of a whole glyph run,
+  `TtfFile::glyphIdsForChars()` maps a list of codepoints in one call, and
+  `StandardFontMetrics::stringWidth()` sums the widths of a string in a
+  base-14 font.
+- Benchmarks gain an SVG dashboards scenario.
+
 ## [1.28.1] — 2026-12-13
 
 ### Fixed
