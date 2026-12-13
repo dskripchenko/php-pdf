@@ -114,6 +114,19 @@ final class Engine
     private array $totalPagesSlots = [];
 
     /**
+     * Whether headers and footers showing the page total may be redrawn in
+     * place instead of a second pass. Only turned off to check the redraw
+     * against a full second pass.
+     */
+    private bool $redrawPageTotals = true;
+
+    /**
+     * Layout passes the last render() took: 1, or 2 when it laid out again.
+     * Read only by tests, through reflection.
+     */
+    private int $passes = 0; // @phpstan-ignore property.onlyWritten
+
+    /**
      * Footnote bookkeeping, keyed by the footnote element itself.
      *
      * A cell is laid out more than once — measured, and re-rendered when a
@@ -302,15 +315,17 @@ final class Engine
         // The width cache lives for one render only, so its memory goes
         // with it.
         $this->totalPagesHint = null;
+        $this->passes = 1;
         try {
             $firstPass = $this->renderOnce($document);
             if (! $this->totalPagesUsed) {
                 return $firstPass;
             }
             $this->totalPagesHint = $firstPass->pageCount();
-            if (! $this->totalPagesInBody && $this->redrawPageTotals($firstPass)) {
+            if ($this->redrawPageTotals && ! $this->totalPagesInBody && $this->redrawPageTotals($firstPass)) {
                 return $firstPass;
             }
+            $this->passes = 2;
 
             return $this->renderOnce($document);
         } finally {
@@ -2527,14 +2542,17 @@ final class Engine
      * values as they are, objects by identity and size. The content stream
      * of a page is left out.
      *
+     * The comparison is shallow: a change made inside a nested object that
+     * is not Countable goes unseen. That holds for what headers and footers
+     * draw today, since pages and documents keep what drawing adds in
+     * arrays; anything that starts keeping it in a nested object must be
+     * covered here, or PageTotalRedrawTest catches the difference.
+     *
      * @return array<mixed>
      */
     private static function stateOf(object $object): array
     {
-        $state = (array) $object;
-        unset($state["\0".Page::class."\0stream"]);
-
-        return self::stateOfValue($state);
+        return self::stateOfValue($object instanceof Page ? $object->stateExceptContent() : (array) $object);
     }
 
     /**

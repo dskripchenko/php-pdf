@@ -958,6 +958,23 @@ final class Page implements AppearanceResources
     }
 
     /**
+     * The page's properties other than its content stream: fonts, images,
+     * annotations, counters and the like. Comparing two snapshots tells
+     * whether drawing added anything to the page beyond content.
+     *
+     * @internal
+     *
+     * @return array<string, mixed>
+     */
+    public function stateExceptContent(): array
+    {
+        $state = get_object_vars($this);
+        unset($state['stream']);
+
+        return $state;
+    }
+
+    /**
      * Draws the content between two marks again. See
      * {@see ContentStream::rewrite()}.
      *

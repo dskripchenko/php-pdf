@@ -20,9 +20,14 @@ namespace Dskripchenko\PhpPdf\Pdf;
  * Coordinate system: origin at the **bottom-left** corner of the page; X grows
  * right, Y grows up. This is opposite of CSS / screen coordinates.
  * Unit is 1 pt (1/72 inch).
+ *
+ * Commands are only ever appended to the body; rewrite() is the one place
+ * that changes what is already written. mark() relies on that: a mark is a
+ * byte offset, valid only while everything before it stays as it is.
  */
 final class ContentStream
 {
+    /** Append-only, except through rewrite(). See the class comment. */
     private string $body = '';
 
     // Cache last emitted graphics state. Drop redundant q/rg/Q
@@ -1027,7 +1032,8 @@ final class ContentStream
 
     /**
      * Where the stream stands: its length, and the state the next command
-     * is written against.
+     * is written against. The length stays a valid offset only because the
+     * body is appended to and never edited in place.
      *
      * @internal
      *
