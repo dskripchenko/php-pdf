@@ -4,6 +4,24 @@ All notable changes to `dskripchenko/php-pdf` are documented in this file.
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/);
 versioning follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.28.1] — 2026-12-13
+
+### Fixed
+- A named destination whose name is a decimal integer — a heading with
+  `id="1"`, say — stopped the write with a `TypeError`, so the document was
+  never built. PHP stores such a name as an int array key; it is now
+  written as the string it was given. `Pdf\Document::namedDestinations()`
+  documents the int key it returns for such a name.
+- With an embedded font, a document of more than about 2,048 distinct words
+  printed wrong numbers: once the glyph cache began to drop entries, a word
+  such as `1` could come back with the glyphs of `15`. Strings longer than
+  32 bytes now go to a small cache of their own, so long lines no longer
+  fill the large one; on long text that takes memory from 18.9 to 6.6 MB.
+- In a long-running process (Octane, queue workers), a PDF could embed the
+  subset of a font freed earlier instead of its own: the subset cache was
+  keyed by an object id that PHP reuses. Each font now has an id of its
+  own.
+
 ## [1.28.0] — 2026-11-14
 
 ### Added
