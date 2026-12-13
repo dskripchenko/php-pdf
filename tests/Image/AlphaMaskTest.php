@@ -9,6 +9,7 @@ use Dskripchenko\PhpPdf\Element\Image;
 use Dskripchenko\PhpPdf\Image\PdfImage;
 use Dskripchenko\PhpPdf\Layout\Engine;
 use Dskripchenko\PhpPdf\Section;
+use PHPUnit\Framework\Attributes\RequiresPhpExtension;
 use PHPUnit\Framework\Attributes\Test;
 use PHPUnit\Framework\TestCase;
 
@@ -20,6 +21,7 @@ use PHPUnit\Framework\TestCase;
  * transparent pixels printed in whatever colour lay beneath them — a signature
  * and a stamp from an imported document came out on a black rectangle.
  */
+#[RequiresPhpExtension('gd')]
 final class AlphaMaskTest extends TestCase
 {
     /** A 2×2 PNG: two opaque pixels and two fully transparent ones. */

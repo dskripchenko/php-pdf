@@ -6,6 +6,13 @@ versioning follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Fixed
+- PHP 8.6: filling a form field with text that needs an embedded font no
+  longer triggers the `spl_object_hash()` deprecation.
+
+### Changed
+- CI runs the tests on PHP 8.6 too.
+
 ## [1.30.0] — 2026-12-13
 
 ### Added

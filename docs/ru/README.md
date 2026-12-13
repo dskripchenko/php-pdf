@@ -369,7 +369,7 @@ composer install
 vendor/bin/phpunit
 ```
 
-2 480+ тестов, ~120k утверждений, прогоняются на PHP 8.2 / 8.3 / 8.4 / 8.5 в CI (см. [workflow тестов](https://github.com/dskripchenko/php-pdf/actions/workflows/tests.yml)).
+2 480+ тестов, ~120k утверждений, прогоняются на PHP 8.2 / 8.3 / 8.4 / 8.5 / 8.6 в CI (см. [workflow тестов](https://github.com/dskripchenko/php-pdf/actions/workflows/tests.yml)).
 
 ---
 
