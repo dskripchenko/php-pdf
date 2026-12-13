@@ -29,6 +29,7 @@ versioning follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   (`/F 4`), which PDF/A requires on every annotation; a PDF/A document
   with a link or a form field failed validation. Markup annotations still
   have no appearance stream, which PDF/A also requires.
+
 ## [1.29.0] — 2026-12-13
 
 ### Changed
