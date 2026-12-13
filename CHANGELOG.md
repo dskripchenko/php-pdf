@@ -4,6 +4,32 @@ All notable changes to `dskripchenko/php-pdf` are documented in this file.
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/);
 versioning follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Added
+- `Page::addExternalLink()`, `addInternalLink()`, `addNamedActionLink()`,
+  `addJavaScriptLink()` and `addLaunchLink()` take an optional `$contents`,
+  a description of the link written as its `/Contents`, which screen
+  readers announce and PDF/UA requires.
+
+### Fixed
+- PDF/A: the XMP packet is built from the `/Info` values, as PDF/A
+  requires every `/Info` entry to match its XMP property. A document that
+  set a producer, creator or creation date failed PDF/A-1b, and the XMP
+  changed on every render even with a fixed creation date. Subject,
+  Keywords, Creator and the modification date now go into the XMP too;
+  empty properties are left out instead of written empty. A date in
+  `/Info` that is not in PDF form is left out of the XMP rather than
+  copied into it as it is.
+- PDF/A: the `PdfAConfig` title and author also go into `/Info` when the
+  metadata sets none, so `/Info` and XMP agree.
+- `/Info` dates are written in UTC. A date in another time zone was written
+  with its local clock time but a `+00'00'` offset, so hours off.
+- Links, form widgets and markup annotations carry the Print flag
+  (`/F 4`), which PDF/A requires on every annotation; a PDF/A document
+  with a link or a form field failed validation. Markup annotations still
+  have no appearance stream, which PDF/A also requires.
+
 ## [1.29.0] — 2026-12-13
 
 ### Changed

@@ -836,8 +836,35 @@ final class Document
 
     private function formatPdfDate(\DateTimeInterface $dt): string
     {
-        // PDF date format: D:YYYYMMDDHHmmSS+TZ'mm'
-        return 'D:'.$dt->format('YmdHis').'+00\'00\'';
+        // PDF date format: D:YYYYMMDDHHmmSS+TZ'mm', written in UTC.
+        $utc = \DateTimeImmutable::createFromInterface($dt)->setTimezone(new \DateTimeZone('UTC'));
+
+        return 'D:'.$utc->format('YmdHis').'+00\'00\'';
+    }
+
+    /**
+     * The /Info dictionary values: the metadata set on the document, a
+     * default Producer and CreationDate (most readers expect an Info dict in
+     * the Properties dialog), and for PDF/A the config's title and author
+     * where the metadata has none.
+     *
+     * @return array<string, string>
+     */
+    private function infoEntries(): array
+    {
+        $info = $this->metadata + [
+            'Producer' => 'dskripchenko/php-pdf',
+            'CreationDate' => $this->formatPdfDate(new \DateTimeImmutable),
+        ];
+        if ($this->pdfA !== null) {
+            foreach (['Title' => $this->pdfA->title, 'Author' => $this->pdfA->author] as $key => $value) {
+                if (! isset($info[$key]) && $value !== '') {
+                    $info[$key] = $value;
+                }
+            }
+        }
+
+        return array_map(strval(...), $info);
     }
 
     /**
@@ -1216,47 +1243,51 @@ final class Document
                 // Reserve /StructParent number for tagged links — counter
                 // starts after page indices. The annotation dict includes
                 // /StructParent N; ParentTree maps N → struct elem ID.
-                $structParentPart = '';
+                $annotTail = '';
                 $structParentKey = -1;
                 if ($this->tagged) {
                     $structParentKey = count($this->pages) + count($this->structParentLinkKeys);
-                    $structParentPart = sprintf(' /StructParent %d', $structParentKey);
+                    $annotTail = sprintf(' /StructParent %d', $structParentKey);
+                }
+                // Link description for assistive technology (PDF/UA §7.18.5).
+                if ($ann['contents'] !== null) {
+                    $annotTail = ' /Contents '.$this->pdfTextString($ann['contents']).$annotTail;
                 }
                 $body = match ($ann['kind']) {
                     'uri' => sprintf(
-                        '<< /Type /Annot /Subtype /Link /Rect %s '
+                        '<< /Type /Annot /Subtype /Link /Rect %s /F 4 '
                         .'/Border [0 0 0] /A << /S /URI /URI %s >>%s >>',
                         $rect,
                         $this->pdfString($ann['target']),
-                        $structParentPart,
+                        $annotTail,
                     ),
                     'named' => sprintf(
-                        '<< /Type /Annot /Subtype /Link /Rect %s '
+                        '<< /Type /Annot /Subtype /Link /Rect %s /F 4 '
                         .'/Border [0 0 0] /A << /Type /Action /S /Named /N /%s >>%s >>',
                         $rect,
                         $ann['target'],
-                        $structParentPart,
+                        $annotTail,
                     ),
                     'javascript' => sprintf(
-                        '<< /Type /Annot /Subtype /Link /Rect %s '
+                        '<< /Type /Annot /Subtype /Link /Rect %s /F 4 '
                         .'/Border [0 0 0] /A << /Type /Action /S /JavaScript /JS %s >>%s >>',
                         $rect,
                         $this->pdfString($ann['target']),
-                        $structParentPart,
+                        $annotTail,
                     ),
                     'launch' => sprintf(
-                        '<< /Type /Annot /Subtype /Link /Rect %s '
+                        '<< /Type /Annot /Subtype /Link /Rect %s /F 4 '
                         .'/Border [0 0 0] /A << /Type /Action /S /Launch /F %s >>%s >>',
                         $rect,
                         $this->pdfString($ann['target']),
-                        $structParentPart,
+                        $annotTail,
                     ),
                     default => sprintf(
-                        '<< /Type /Annot /Subtype /Link /Rect %s '
+                        '<< /Type /Annot /Subtype /Link /Rect %s /F 4 '
                         .'/Border [0 0 0] /Dest %s%s >>',
                         $rect,
                         $this->pdfNameString($ann['target']),
-                        $structParentPart,
+                        $annotTail,
                     ),
                 };
                 $linkAnnotId = $writer->addObject($body);
@@ -1661,9 +1692,13 @@ final class Document
         }
 
         // PDF/A — Metadata stream + OutputIntent + /Lang.
+        // /Info values, resolved once: PDF/A requires the XMP packet to
+        // carry the same values (ISO 19005-1 §6.7.3).
+        $info = $this->infoEntries();
+
         $pdfARef = '';
         if ($this->pdfA !== null) {
-            $xmp = $this->pdfA->xmpMetadata();
+            $xmp = $this->pdfA->xmpMetadata(info: $info);
             // Metadata stream — not filtered, not encrypted.
             $metadataId = $writer->addObject(sprintf(
                 "<< /Type /Metadata /Subtype /XML /Length %d >>\nstream\n%s\nendstream",
@@ -1890,12 +1925,7 @@ final class Document
 
         $writer->setRoot($catalogId);
 
-        // /Info dictionary is always emitted with default Producer +
-        // CreationDate (most readers expect Info dict in Properties dialog).
-        $meta = $this->metadata + [
-            'Producer' => 'dskripchenko/php-pdf',
-            'CreationDate' => $this->formatPdfDate(new \DateTimeImmutable),
-        ];
+        $meta = $info;
         $entries = [];
         foreach ($meta as $key => $value) {
             $entries[] = '/'.$key.' '.$this->pdfTextString((string) $value);
@@ -2224,7 +2254,7 @@ final class Document
             $apRef = sprintf(' /AP << /N %d 0 R >>', $apId);
 
             return sprintf(
-                '<< /Type /Annot /Subtype /Widget /FT /Tx /Rect %s '
+                '<< /Type /Annot /Subtype /Widget /FT /Tx /Rect %s /F 4 '
                 .'%s%s%s /Ff %d /P %d 0 R%s%s >>',
                 $rect, $namePart, $valuePart, $tooltipPart, $flags, $pageId, $apRef, $aaPart,
             );
@@ -2240,7 +2270,7 @@ final class Document
             $apRef = sprintf(' /AP << /N << /Yes %d 0 R /Off %d 0 R >> >>', $yesId, $offId);
 
             return sprintf(
-                '<< /Type /Annot /Subtype /Widget /FT /Btn /Rect %s '
+                '<< /Type /Annot /Subtype /Widget /FT /Btn /Rect %s /F 4 '
                 .'%s%s%s /Ff %d /P %d 0 R /AS %s%s%s >>',
                 $rect, $namePart, $vPart, $tooltipPart, $flags, $pageId,
                 $isChecked ? '/Yes' : '/Off',
@@ -2310,7 +2340,7 @@ final class Document
             $apRef = sprintf(' /AP << /N %d 0 R >>', $apId);
 
             return sprintf(
-                '<< /Type /Annot /Subtype /Widget /FT /Btn /Rect %s '
+                '<< /Type /Annot /Subtype /Widget /FT /Btn /Rect %s /F 4 '
                 .'%s%s /Ff %d /P %d 0 R%s%s%s%s >>',
                 $rect, $namePart, $tooltipPart, $flags, $pageId,
                 $mkPart, $actionPart, $apRef, $aaPart,
@@ -2330,7 +2360,7 @@ final class Document
             $apRef = sprintf(' /AP << /N %d 0 R >>', $apId);
 
             return sprintf(
-                '<< /Type /Annot /Subtype /Widget /FT /Ch /Rect %s '
+                '<< /Type /Annot /Subtype /Widget /FT /Ch /Rect %s /F 4 '
                 .'%s%s%s /Opt %s /Ff %d /P %d 0 R%s%s >>',
                 $rect, $namePart, $valuePart, $tooltipPart, $optsArray, $flags, $pageId, $apRef, $aaPart,
             );
@@ -2377,7 +2407,7 @@ final class Document
             $exportKey = ltrim($exportName, '/');
             $apRef = sprintf(' /AP << /N << /%s %d 0 R /Off %d 0 R >> >>', $exportKey, $onId, $offId);
             $body = sprintf(
-                '<< /Type /Annot /Subtype /Widget /Rect %s '
+                '<< /Type /Annot /Subtype /Widget /Rect %s /F 4 '
                 .'/Parent %d 0 R /AS %s%s >>',
                 $rect, $parentId, $isChecked ? $exportName : '/Off', $apRef,
             );
@@ -2804,7 +2834,7 @@ final class Document
         switch ($ann['kind']) {
             case 'text':
                 return sprintf(
-                    '<< /Type /Annot /Subtype /Text /Rect %s%s%s%s /Name /%s >>',
+                    '<< /Type /Annot /Subtype /Text /Rect %s /F 4%s%s%s /Name /%s >>',
                     $rect, $contentsPart, $titlePart, $colorPart, $ann['icon'],
                 );
             case 'highlight':
@@ -2828,7 +2858,7 @@ final class Document
                 );
 
                 return sprintf(
-                    '<< /Type /Annot /Subtype /%s /Rect %s /QuadPoints %s%s%s >>',
+                    '<< /Type /Annot /Subtype /%s /Rect %s /F 4 /QuadPoints %s%s%s >>',
                     $subtype, $rect, $qp, $contentsPart, $colorPart,
                 );
             case 'freetext':
@@ -2847,7 +2877,7 @@ final class Document
                 $da = sprintf('(/Helv %s Tf %s)', $this->fmt($fontSize), $daColor);
 
                 return sprintf(
-                    '<< /Type /Annot /Subtype /FreeText /Rect %s%s /DA %s >>',
+                    '<< /Type /Annot /Subtype /FreeText /Rect %s /F 4%s /DA %s >>',
                     $rect, $contentsPart, $da,
                 );
             case 'square':
@@ -2862,7 +2892,7 @@ final class Document
                 }
 
                 return sprintf(
-                    '<< /Type /Annot /Subtype /%s /Rect %s%s%s%s%s >>',
+                    '<< /Type /Annot /Subtype /%s /Rect %s /F 4%s%s%s%s >>',
                     $subtype, $rect, $colorPart, $icPart, $bs, $contentsPart,
                 );
             case 'line':
@@ -2873,12 +2903,12 @@ final class Document
                 $bs = sprintf(' /BS << /Type /Border /W %s /S /S >>', $this->fmt((float) $ann['borderWidth']));
 
                 return sprintf(
-                    '<< /Type /Annot /Subtype /Line /Rect %s%s%s%s%s >>',
+                    '<< /Type /Annot /Subtype /Line /Rect %s /F 4%s%s%s%s >>',
                     $rect, $linePart, $colorPart, $bs, $contentsPart,
                 );
             case 'stamp':
                 return sprintf(
-                    '<< /Type /Annot /Subtype /Stamp /Rect %s /Name /%s%s >>',
+                    '<< /Type /Annot /Subtype /Stamp /Rect %s /F 4 /Name /%s%s >>',
                     $rect, $ann['stampName'], $contentsPart,
                 );
             case 'ink':
@@ -2894,7 +2924,7 @@ final class Document
                 $bs = sprintf(' /BS << /Type /Border /W %s /S /S >>', $this->fmt((float) $ann['borderWidth']));
 
                 return sprintf(
-                    '<< /Type /Annot /Subtype /Ink /Rect %s%s%s%s%s >>',
+                    '<< /Type /Annot /Subtype /Ink /Rect %s /F 4%s%s%s%s >>',
                     $rect, $inkList, $colorPart, $bs, $contentsPart,
                 );
             case 'polygon':
@@ -2914,7 +2944,7 @@ final class Document
                 $bs = sprintf(' /BS << /Type /Border /W %s /S /S >>', $this->fmt((float) $ann['borderWidth']));
 
                 return sprintf(
-                    '<< /Type /Annot /Subtype /%s /Rect %s%s%s%s%s%s >>',
+                    '<< /Type /Annot /Subtype /%s /Rect %s /F 4%s%s%s%s%s >>',
                     $subtype, $rect, $verticesPart, $colorPart, $icPart, $bs, $contentsPart,
                 );
             default:
