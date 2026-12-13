@@ -235,6 +235,9 @@ final class Document
      */
     private array $viewerPreferences = [];
 
+    /** PDF/UA part claimed in the XMP metadata, or null for none. */
+    private ?int $pdfUaPart = null;
+
     /** BCP 47 language tag for /Lang in Catalog. */
     private ?string $lang = null;
 
@@ -359,7 +362,7 @@ final class Document
      * carry mcid = null plus a list of child element indexes. Hierarchy
      * lives in the structure tree — marked-content sequences never nest.
      *
-     * @var list<array{type: string, mcid: ?int, page: Page, altText?: ?string, parent: ?int, children: list<int>, objr?: int}>
+     * @var list<array{type: string, mcid: ?int, page: Page, altText?: ?string, parent: ?int, children: list<int>, objrs?: list<int>, attributes?: string}>
      */
     private array $structElements = [];
 
@@ -371,13 +374,22 @@ final class Document
     private array $structContainerStack = [];
 
     /**
-     * structElement index → /StructParent number tree key for tagged Link
-     * annotations. Used to wire the /Link annot back to its StructElem in
-     * the ParentTree.
+     * /StructParent number tree key of each tagged Link annotation → the
+     * index of its struct element. Used to wire the /Link annot back to its
+     * StructElem in the ParentTree; a Link element can hold several
+     * annotations, e.g. a link that wraps onto a second line.
      *
      * @var array<int, int>
      */
     private array $structParentLinkKeys = [];
+
+    /**
+     * Links given a place in the structure tree by placeLinkInStructure():
+     * page index → link annotation index → struct element index.
+     *
+     * @var array<int, array<int, int>>
+     */
+    private array $placedLinks = [];
 
     /**
      * Enable Tagged PDF (accessibility).
@@ -407,8 +419,18 @@ final class Document
     /**
      * @internal Used by the Engine to register leaf struct elements
      * (the ones owning a marked-content sequence).
+     *
+     * $attributes is the element's attribute object (/A): an owner under
+     * 'O' and its attributes, e.g. ['O' => 'Table', 'Scope' => 'Column']
+     * for a column header cell (ISO 32000-1 §14.8.5), or a list of such
+     * objects for several owners. Strings are written as names, except
+     * Summary and Desc (text strings); numbers as numbers, bools as
+     * booleans, lists as arrays (BBox, BorderColor; Headers as a list of
+     * element IDs).
+     *
+     * @param  array<array-key, mixed>  $attributes
      */
-    public function addStructElement(string $type, int $mcid, Page $page, ?string $altText = null): void
+    public function addStructElement(string $type, int $mcid, Page $page, ?string $altText = null, array $attributes = []): void
     {
         $parent = $this->structContainerStack === []
             ? null
@@ -417,6 +439,7 @@ final class Document
         $this->structElements[] = [
             'type' => $type, 'mcid' => $mcid, 'page' => $page,
             'altText' => $altText, 'parent' => $parent, 'children' => [],
+            'attributes' => $this->structAttributes($attributes),
         ];
         if ($parent !== null) {
             $this->structElements[$parent]['children'][] = $idx;
@@ -427,8 +450,11 @@ final class Document
      * @internal Open a grouping struct element (Table, TR, TD, L, LI...).
      * Containers have no marked content of their own — their /K is the
      * list of child elements, so MCID sequences never nest.
+     * $attributes as for addStructElement() — e.g. a TH container's scope.
+     *
+     * @param  array<array-key, mixed>  $attributes
      */
-    public function beginStructContainer(string $type, Page $page): void
+    public function beginStructContainer(string $type, Page $page, array $attributes = []): void
     {
         $parent = $this->structContainerStack === []
             ? null
@@ -437,6 +463,7 @@ final class Document
         $this->structElements[] = [
             'type' => $type, 'mcid' => null, 'page' => $page,
             'altText' => null, 'parent' => $parent, 'children' => [],
+            'attributes' => $this->structAttributes($attributes),
         ];
         if ($parent !== null) {
             $this->structElements[$parent]['children'][] = $idx;
@@ -450,6 +477,191 @@ final class Document
     public function endStructContainer(): void
     {
         array_pop($this->structContainerStack);
+    }
+
+    /**
+     * Puts the link annotation last added to $page into the structure tree
+     * here, in reading order. Inside an open Link container (opened with
+     * beginStructContainer('Link', ...) around the link's text) the
+     * annotation joins that element, so it holds both the text and the
+     * annotation, as PDF/UA asks (ISO 14289-1 §7.18.5); every annotation
+     * placed there joins it, as for a link that wraps onto another line.
+     * Otherwise a Link element is added under the innermost open container.
+     *
+     * Each link is placed once: placing the same annotation again throws.
+     * Links that are not placed keep their default: a Link element at the
+     * end of the root. Does nothing on an untagged document.
+     */
+    public function placeLinkInStructure(Page $page): void
+    {
+        if (! $this->tagged) {
+            return;
+        }
+        $annotations = count($page->linkAnnotations());
+        if ($annotations === 0) {
+            throw new \LogicException('placeLinkInStructure() needs a link annotation on the page; add the link first.');
+        }
+        $pageIndex = array_search($page, $this->pages, true);
+        if ($pageIndex === false) {
+            throw new \LogicException('placeLinkInStructure() was given a page of another document.');
+        }
+        $annotation = $annotations - 1;
+        if (isset($this->placedLinks[(int) $pageIndex][$annotation])) {
+            throw new \LogicException('placeLinkInStructure(): the last link on this page is already placed; add the next link first.');
+        }
+        $parent = $this->structContainerStack === []
+            ? null
+            : $this->structContainerStack[count($this->structContainerStack) - 1];
+        if ($parent !== null && $this->structElements[$parent]['type'] === 'Link') {
+            $idx = $parent;
+        } else {
+            $idx = count($this->structElements);
+            $this->structElements[] = [
+                'type' => 'Link', 'mcid' => null, 'page' => $page,
+                'altText' => null, 'parent' => $parent, 'children' => [],
+            ];
+            if ($parent !== null) {
+                $this->structElements[$parent]['children'][] = $idx;
+            }
+        }
+        $this->placedLinks[(int) $pageIndex][$annotation] = $idx;
+    }
+
+    /**
+     * Attributes written as text strings; every other string is a name.
+     * Headers is an array of element IDs, written as byte strings.
+     */
+    private const STRUCT_TEXT_ATTRIBUTES = ['Summary' => true, 'Desc' => true];
+
+    /**
+     * An attribute object as a PDF dictionary, an array of them for a list
+     * of objects, or '' for none.
+     *
+     * @param  array<array-key, mixed>  $attributes
+     */
+    private function structAttributes(array $attributes): string
+    {
+        if ($attributes === []) {
+            return '';
+        }
+        if (array_is_list($attributes)) {
+            $objects = [];
+            foreach ($attributes as $object) {
+                if (! is_array($object) || $object === []) {
+                    throw new \InvalidArgumentException('A list of struct attribute objects takes one array per object.');
+                }
+                $objects[] = $this->structAttributes($object);
+            }
+
+            return '['.implode(' ', $objects).']';
+        }
+        if (! isset($attributes['O'])) {
+            throw new \InvalidArgumentException('A struct attribute object needs an owner under \'O\' (e.g. Table, List, Layout).');
+        }
+        $entries = [];
+        foreach ($attributes as $key => $value) {
+            if (! is_string($key) || preg_match('/^[A-Za-z][A-Za-z0-9]*$/', $key) !== 1) {
+                throw new \InvalidArgumentException(sprintf('Invalid struct attribute name "%s".', $key));
+            }
+            $entries[] = '/'.$key.' '.$this->structAttributeValue($key, $value);
+        }
+
+        return '<< '.implode(' ', $entries).' >>';
+    }
+
+    private function structAttributeValue(string $key, mixed $value): string
+    {
+        if (is_array($value)) {
+            if (! array_is_list($value)) {
+                throw new \InvalidArgumentException(sprintf('Struct attribute %s takes a list for an array value.', $key));
+            }
+            $items = [];
+            foreach ($value as $item) {
+                $items[] = $key === 'Headers' && is_string($item)
+                    ? $this->pdfString($item)
+                    : $this->structAttributeValue($key, $item);
+            }
+
+            return '['.implode(' ', $items).']';
+        }
+        if (is_bool($value)) {
+            return $value ? 'true' : 'false';
+        }
+        if (is_int($value)) {
+            return (string) $value;
+        }
+        if (is_float($value)) {
+            if (! is_finite($value)) {
+                throw new \InvalidArgumentException(sprintf('Struct attribute %s must be finite.', $key));
+            }
+
+            return rtrim(rtrim(sprintf('%.4F', $value), '0'), '.');
+        }
+        if (! is_string($value)) {
+            throw new \InvalidArgumentException(sprintf('Struct attribute %s takes a string, number, bool or list, %s given.', $key, get_debug_type($value)));
+        }
+        if (isset(self::STRUCT_TEXT_ATTRIBUTES[$key])) {
+            return $this->pdfTextString($value);
+        }
+        if (preg_match('/^[A-Za-z][A-Za-z0-9]*$/', $value) !== 1) {
+            throw new \InvalidArgumentException(sprintf('Invalid value "%s" for struct attribute %s: expected a name.', $value, $key));
+        }
+
+        return '/'.$value;
+    }
+
+    /**
+     * Identify the document as PDF/UA-1 (ISO 14289-1, universal
+     * accessibility). Enables Tagged PDF, writes an XMP metadata stream
+     * with pdfuaid:part 1 (inside the PDF/A packet when PDF/A is enabled
+     * too) and sets DisplayDocTitle, so viewers show the title rather than
+     * the file name.
+     *
+     * The document needs a title (metadata(title: ...)) and a language
+     * (setLang()); toBytes() throws without them, and with markup
+     * annotations or form fields, which are not tagged yet. Everything else
+     * PDF/UA asks of the content is the caller's: a struct element for all
+     * real content and artifacts for the rest, alt text on figures, a
+     * description on links, headings in sequence, embedded fonts.
+     *
+     * Only the low-level writer tags content this way; the layout Engine's
+     * output is not PDF/UA yet.
+     */
+    public function enablePdfUa(): self
+    {
+        if ($this->pdfX !== null) {
+            throw new \LogicException('PDF/UA with PDF/X is not supported — both write their own XMP metadata.');
+        }
+        $this->pdfUaPart = 1;
+        $this->enableTagged();
+
+        return $this;
+    }
+
+    public function isPdfUa(): bool
+    {
+        return $this->pdfUaPart !== null;
+    }
+
+    /**
+     * What a PDF/UA document needs and this writer cannot supply on its own.
+     * Markup annotations and form widgets would need Annot and Form struct
+     * elements (ISO 14289-1 §7.18.1, §7.18.4), which are not written yet, so
+     * a document claiming PDF/UA with them would not be one.
+     */
+    private function assertPdfUaWritable(): void
+    {
+        if (trim($this->infoEntries()['Title'] ?? '') === '') {
+            throw new \LogicException('PDF/UA requires a document title — set it with metadata(title: ...).');
+        }
+        if (trim($this->lang ?? '') === '') {
+            throw new \LogicException('PDF/UA requires the document language — set it with setLang(...).');
+        }
+        foreach ($this->pages as $page) {
+            if ($page->markupAnnotations() !== [] || $page->formFields() !== []) {
+                throw new \LogicException('PDF/UA does not support markup annotations or form fields yet: they are not placed in the structure tree.');
+            }
+        }
     }
 
     /**
@@ -494,6 +706,9 @@ final class Document
         }
         if ($this->pdfA !== null) {
             throw new \LogicException('Cannot combine PDF/X and PDF/A — choose one variant.');
+        }
+        if ($this->pdfUaPart !== null) {
+            throw new \LogicException('PDF/UA with PDF/X is not supported — both write their own XMP metadata.');
         }
         $this->pdfX = $config;
         // PDF/X-4 requires PDF 1.6+; X-1a/X-3 require PDF 1.4+.
@@ -966,6 +1181,9 @@ final class Document
             // (the spec requires ≥ 1 page in the page tree).
             $this->addPage();
         }
+        if ($this->pdfUaPart !== null) {
+            $this->assertPdfUaWritable();
+        }
 
         // XRef streams auto-disabled with PKCS#7 signing — the signing path
         // patches /ByteRange + /Contents in classic xref layout.
@@ -1233,7 +1451,8 @@ final class Document
 
             // Annotations: emit /Annot objects + reference array.
             $annotIds = [];
-            foreach ($page->linkAnnotations() as $ann) {
+            $placedOnPage = $this->placedLinks[$i] ?? [];
+            foreach ($page->linkAnnotations() as $annIndex => $ann) {
                 $rect = sprintf(
                     '[%s %s %s %s]',
                     $this->fmt($ann['x1']), $this->fmt($ann['y1']),
@@ -1296,17 +1515,24 @@ final class Document
                 // Tagged PDF — register /Link struct element referencing
                 // this annotation via /OBJR; reserve a ParentTree entry
                 // under the reserved StructParent key.
+                // A link placed with placeLinkInStructure() already has its
+                // element in reading order; any other goes at the root.
                 if ($this->tagged) {
-                    $structIdx = count($this->structElements);
-                    $this->structElements[] = [
-                        'type' => 'Link',
-                        'mcid' => null,
-                        'page' => $page,
-                        'objr' => $linkAnnotId,
-                        'parent' => null,
-                        'children' => [],
-                    ];
-                    $this->structParentLinkKeys[$structIdx] = $structParentKey;
+                    $structIdx = $placedOnPage[$annIndex] ?? null;
+                    if ($structIdx !== null) {
+                        $this->structElements[$structIdx]['objrs'][] = $linkAnnotId;
+                    } else {
+                        $structIdx = count($this->structElements);
+                        $this->structElements[] = [
+                            'type' => 'Link',
+                            'mcid' => null,
+                            'page' => $page,
+                            'objrs' => [$linkAnnotId],
+                            'parent' => null,
+                            'children' => [],
+                        ];
+                    }
+                    $this->structParentLinkKeys[$structParentKey] = $structIdx;
                 }
             }
             // Markup annotations (Text/Highlight/Underline/StrikeOut/FreeText).
@@ -1423,8 +1649,14 @@ final class Document
 
             // /Parent points to the immediate parent (root or intermediate).
             $parentId = $pageTree['parentOf'][$i];
-            // Optional /Tabs entry for form field tab navigation.
-            $tabsRef = $page->tabOrder() !== null ? ' /Tabs /'.$page->tabOrder() : '';
+            // Optional /Tabs entry for form field tab navigation. PDF/UA
+            // requires structure order on every page with annotations
+            // (ISO 14289-1 §7.18.3), so that is the default there.
+            $tabOrder = $page->tabOrder();
+            if ($tabOrder === null && $this->pdfUaPart !== null && $annotIds !== []) {
+                $tabOrder = 'S';
+            }
+            $tabsRef = $tabOrder !== null ? ' /Tabs /'.$tabOrder : '';
             $writer->setObject($pageIds[$i], sprintf(
                 '<< /Type /Page /Parent %d 0 R /MediaBox [0 0 %s %s] '
                 .'/Contents %d 0 R /Resources %s%s%s%s%s%s%s%s%s >>',
@@ -1584,7 +1816,8 @@ final class Document
 
         // Tagged PDF — StructTreeRoot + StructElem children + MarkInfo dict.
         $taggedRef = '';
-        if ($this->tagged && $this->structElements !== []) {
+        // PDF/UA requires a structure tree, even an empty one.
+        if ($this->tagged && ($this->structElements !== [] || $this->pdfUaPart !== null)) {
             $structRootId = $writer->reserveObject();
             // Two passes: reserve an object id per element first, so /P
             // (parent) and /K (children) can cross-reference; then emit.
@@ -1613,26 +1846,32 @@ final class Document
                 if (! empty($elem['altText'])) {
                     $altPart = ' /Alt '.$this->pdfTextString((string) $elem['altText']);
                 }
-                if (! empty($elem['objr'])) {
-                    $kPart = sprintf('<< /Type /OBJR /Obj %d 0 R >>', $elem['objr']);
+                $objrs = array_map(
+                    fn (int $annotId) => sprintf('<< /Type /OBJR /Obj %d 0 R >>', $annotId),
+                    $elem['objrs'] ?? [],
+                );
+                if (count($objrs) === 1 && $elem['children'] === []) {
+                    $kPart = $objrs[0];
                 } elseif ($elem['mcid'] === null) {
                     $kids = array_map(
                         fn (int $childIdx) => sprintf('%d 0 R', $elemIds[$childIdx]),
                         array_values(array_filter($elem['children'], fn (int $c) => isset($elemIds[$c]))),
                     );
-                    $kPart = '['.implode(' ', $kids).']';
+                    // A Link container holds its text and its annotations.
+                    $kPart = '['.implode(' ', [...$kids, ...$objrs]).']';
                 } else {
                     $kPart = (string) $elem['mcid'];
                 }
+                $attrPart = ($elem['attributes'] ?? '') !== '' ? ' /A '.$elem['attributes'] : '';
                 $writer->setObject($elemId, sprintf(
-                    '<< /Type /StructElem /S /%s /P %d 0 R /Pg %d 0 R /K %s%s >>',
-                    $elem['type'], $parentRef, $pageId, $kPart, $altPart,
+                    '<< /Type /StructElem /S /%s /P %d 0 R /Pg %d 0 R /K %s%s%s >>',
+                    $elem['type'], $parentRef, $pageId, $kPart, $altPart, $attrPart,
                 ));
                 if ($elem['parent'] === null) {
                     $childIds[] = $elemId;
                 }
 
-                if ($elem['mcid'] !== null && empty($elem['objr'])) {
+                if ($elem['mcid'] !== null && empty($elem['objrs'])) {
                     $pageIdx = array_search($elem['page'], $this->pages, true);
                     if ($pageIdx !== false) {
                         $structLeavesPerPage[$pageIdx] ??= [];
@@ -1654,7 +1893,7 @@ final class Document
             // Per-Link /StructParent entries — map key to single struct
             // elem reference (NOT an array; OBJR convention).
             $maxParentKey = count($this->pages);
-            foreach ($this->structParentLinkKeys as $structIdx => $key) {
+            foreach ($this->structParentLinkKeys as $key => $structIdx) {
                 $elemId = $elemIds[$structIdx] ?? null;
                 if ($elemId !== null) {
                     $parentTreeNums[] = "$key $elemId 0 R";
@@ -1698,7 +1937,7 @@ final class Document
 
         $pdfARef = '';
         if ($this->pdfA !== null) {
-            $xmp = $this->pdfA->xmpMetadata(info: $info);
+            $xmp = $this->pdfA->xmpMetadata(info: $info, pdfUaPart: $this->pdfUaPart);
             // Metadata stream — not filtered, not encrypted.
             $metadataId = $writer->addObject(sprintf(
                 "<< /Type /Metadata /Subtype /XML /Length %d >>\nstream\n%s\nendstream",
@@ -1731,6 +1970,20 @@ final class Document
                 $outputIntentId,
                 $this->pdfString($this->pdfA->lang),
             );
+        }
+
+        // PDF/UA without PDF/A — an XMP packet of its own, from the same
+        // /Info values (ISO 14289-1 §7.1: the Catalog's /Metadata with
+        // pdfuaid:part).
+        if ($this->pdfUaPart !== null && $this->pdfA === null) {
+            $xmp = XmpPacket::build($info, 'dskripchenko/php-pdf', identification: [
+                'pdfuaid' => ['part' => (string) $this->pdfUaPart],
+            ]);
+            $pdfARef = sprintf(' /Metadata %d 0 R', $writer->addObject(sprintf(
+                "<< /Type /Metadata /Subtype /XML /Length %d >>\nstream\n%s\nendstream",
+                strlen($xmp),
+                $xmp,
+            )));
         }
 
         // PDF/X — Metadata stream + OutputIntent with /S /GTS_PDFX.
@@ -1841,7 +2094,12 @@ final class Document
 
         // /ViewerPreferences dict.
         $viewerPrefsRef = '';
-        if ($this->viewerPreferences !== []) {
+        $viewerPreferences = $this->viewerPreferences;
+        if ($this->pdfUaPart !== null) {
+            // PDF/UA: show the title, not the file name (ISO 14289-1 §7.1).
+            $viewerPreferences['displayDocTitle'] = true;
+        }
+        if ($viewerPreferences !== []) {
             $entries = [];
             $boolKeys = [
                 'hideToolbar' => 'HideToolbar', 'hideMenubar' => 'HideMenubar',
@@ -1849,18 +2107,18 @@ final class Document
                 'centerWindow' => 'CenterWindow', 'displayDocTitle' => 'DisplayDocTitle',
             ];
             foreach ($boolKeys as $k => $name) {
-                if (isset($this->viewerPreferences[$k])) {
-                    $entries[] = "/$name ".($this->viewerPreferences[$k] ? 'true' : 'false');
+                if (isset($viewerPreferences[$k])) {
+                    $entries[] = "/$name ".($viewerPreferences[$k] ? 'true' : 'false');
                 }
             }
-            if (isset($this->viewerPreferences['direction'])) {
-                $entries[] = '/Direction /'.$this->viewerPreferences['direction'];
+            if (isset($viewerPreferences['direction'])) {
+                $entries[] = '/Direction /'.$viewerPreferences['direction'];
             }
-            if (isset($this->viewerPreferences['printScaling'])) {
-                $entries[] = '/PrintScaling /'.$this->viewerPreferences['printScaling'];
+            if (isset($viewerPreferences['printScaling'])) {
+                $entries[] = '/PrintScaling /'.$viewerPreferences['printScaling'];
             }
-            if (isset($this->viewerPreferences['duplex'])) {
-                $entries[] = '/Duplex /'.$this->viewerPreferences['duplex'];
+            if (isset($viewerPreferences['duplex'])) {
+                $entries[] = '/Duplex /'.$viewerPreferences['duplex'];
             }
             if ($entries !== []) {
                 $viewerPrefsRef = ' /ViewerPreferences << '.implode(' ', $entries).' >>';

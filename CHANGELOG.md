@@ -11,6 +11,19 @@ versioning follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   `addJavaScriptLink()` and `addLaunchLink()` take an optional `$contents`,
   a description of the link written as its `/Contents`, which screen
   readers announce and PDF/UA requires.
+- `Document::enablePdfUa()` identifies a document as PDF/UA-1: it turns on
+  Tagged PDF, writes `pdfuaid:part` into the XMP (inside the PDF/A packet
+  when PDF/A is on too) and sets `DisplayDocTitle`. `toBytes()` throws
+  without a title or a language (`setLang()`), and on markup annotations
+  or form fields, which are not tagged yet. Tagging the content stays the
+  caller's job; the layout Engine's output is not PDF/UA yet.
+- `Document::placeLinkInStructure()` puts the link last added to a page
+  into the structure tree in reading order, inside an open Link container
+  when there is one, so the element holds both the text and the
+  annotation. Links not placed keep their default place at the end of the
+  root.
+- Struct elements of the low-level writer take an attribute object (`/A`),
+  such as a table header's scope.
 
 ### Fixed
 - PDF/A: the XMP packet is built from the `/Info` values, as PDF/A
