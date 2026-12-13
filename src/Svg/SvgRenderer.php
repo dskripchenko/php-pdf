@@ -293,6 +293,7 @@ final class SvgRenderer
             self::$currentGradients = $previous;
             self::$chainOf = null;
             self::$chain = [];
+            self::$parents = [];
         }
     }
 
@@ -489,12 +490,32 @@ final class SvgRenderer
     private static array $chain = [];
 
     /**
+     * The groups the walk is inside, nearest first, so that a shape's
+     * ancestors are known without asking the document.
+     *
+     * @var list<\SimpleXMLElement>
+     */
+    private static array $parents = [];
+
+    /**
+     * Primes inheritedProperty() with the ancestors of the shape about to
+     * be drawn, taken from the walk.
+     */
+    private static function enter(\SimpleXMLElement $el): void
+    {
+        self::$chainOf = $el;
+        self::$chain = [$el, ...self::$parents];
+    }
+
+    /**
      * @param  callable(float): float  $tx
      * @param  callable(float): float  $ty
      */
     private static function walkElement(\SimpleXMLElement $el, Page $page, callable $tx, callable $ty, float $scaleX, float $scaleY): void
     {
+        array_unshift(self::$parents, $el);
         foreach ($el->children() as $child) {
+            self::enter($child);
             // Apply element-level transform (if present).
             $elTx = $tx;
             $elTy = $ty;
@@ -517,13 +538,13 @@ final class SvgRenderer
             }
             $tag = $child->getName();
             match ($tag) {
-                'rect' => self::renderRect($child, $page, $elTx, $elTy, $scaleX, $scaleY),
-                'line' => self::withShapeOpacity($child, $page, static fn () => self::renderLine($child, $page, $elTx, $elTy, $scaleX)),
-                'circle' => self::renderCircle($child, $page, $elTx, $elTy, $scaleX, $scaleY),
-                'ellipse' => self::renderEllipse($child, $page, $elTx, $elTy, $scaleX, $scaleY),
-                'polygon' => self::renderPolygon($child, $page, $elTx, $elTy, true, $scaleX),
-                'polyline' => self::renderPolygon($child, $page, $elTx, $elTy, false, $scaleX),
-                'path' => self::withShapeOpacity($child, $page, static fn () => self::renderPath($child, $page, $elTx, $elTy, $scaleX)),
+                'rect' => self::withDash($child, $page, $scaleX, static fn () => self::renderRect($child, $page, $elTx, $elTy, $scaleX, $scaleY)),
+                'line' => self::withDash($child, $page, $scaleX, static fn () => self::withShapeOpacity($child, $page, static fn () => self::renderLine($child, $page, $elTx, $elTy, $scaleX))),
+                'circle' => self::withDash($child, $page, $scaleX, static fn () => self::renderCircle($child, $page, $elTx, $elTy, $scaleX, $scaleY)),
+                'ellipse' => self::withDash($child, $page, $scaleX, static fn () => self::renderEllipse($child, $page, $elTx, $elTy, $scaleX, $scaleY)),
+                'polygon' => self::withDash($child, $page, $scaleX, static fn () => self::renderPolygon($child, $page, $elTx, $elTy, true, $scaleX)),
+                'polyline' => self::withDash($child, $page, $scaleX, static fn () => self::renderPolygon($child, $page, $elTx, $elTy, false, $scaleX)),
+                'path' => self::withDash($child, $page, $scaleX, static fn () => self::withShapeOpacity($child, $page, static fn () => self::renderPath($child, $page, $elTx, $elTy, $scaleX))),
                 'text' => self::renderText($child, $page, $elTx, $elTy, $scaleX),
                 'g' => self::walkElement($child, $page, $elTx, $elTy, $scaleX, $scaleY),
                 'defs' => null, // <defs> children referenced by <use>, not rendered directly.
@@ -531,12 +552,14 @@ final class SvgRenderer
                 default => null,
             };
         }
+        array_shift(self::$parents);
     }
 
     /**
-     * Apply transform matrix to element-level coords; coords
-     * then pass through original tx/ty (PDF mapping).
+     * A child with a transform, under the page mapping $origTx / $origTy.
      *
+     * @param  callable(float): float  $origTx
+     * @param  callable(float): float  $origTy
      * @param  array{0: float, 1: float, 2: float, 3: float, 4: float, 5: float}  $matrix  [a, b, c, d, e, f]
      */
     private static function walkChildTransformed(
@@ -548,46 +571,36 @@ final class SvgRenderer
         float $scaleX,
         float $scaleY,
     ): void {
-        [$a, $b, $c, $d, $e, $f] = $matrix;
-        // Composed transform: SVG coord (x, y) → transformed (a*x+c*y+e, b*x+d*y+f) → PDF.
-        // Single-arg signatures cannot represent cross-coupling, so we
-        // construct point-transforming closures for each method.
-        // Simplest: wrap tx/ty to accept transformed inputs precomputed
-        // by callers. That requires callers compute (a*x + c*y + e, b*x + d*y + f)
-        // before calling tx/ty.
-
+        [$a, $b, $c, $d] = $matrix;
         // Effective scale for stroke-width = sqrt(|a*d - b*c|).
         $effScale = $scaleX * sqrt(max(abs($a * $d - $b * $c), 1e-9));
+        self::drawTransformed($el, $page, self::multiplyMatrix(self::affineTxTy($origTx, $origTy), $matrix), $effScale, $scaleY);
+    }
 
-        $newTx = static function (float $x) use ($a, $c, $e, $origTx): float {
-            // y component injected later through cross-coupled wrappers.
-            // Fallback if used standalone: y = 0.
-            return $origTx($a * $x + $c * 0 + $e);
-        };
-        $newTy = static function (float $y) use ($b, $d, $f, $origTy): float {
-            return $origTy($b * 0 + $d * $y + $f);
-        };
+    /**
+     * Draws an element under $m, the whole mapping from its user space to
+     * the page. Nested transforms are multiplied into $m as the walk goes
+     * down, so a point costs one closure call however deep it sits.
+     *
+     * @param  array{0: float, 1: float, 2: float, 3: float, 4: float, 5: float}  $m
+     */
+    private static function drawTransformed(\SimpleXMLElement $el, Page $page, array $m, float $scaleX, float $scaleY): void
+    {
+        [$a, $b, $c, $d, $e, $f] = $m;
+        $px = static fn (float $x, float $y): float => $a * $x + $c * $y + $e;
+        $py = static fn (float $x, float $y): float => $b * $x + $d * $y + $f;
 
-        // Properly transform requires cross-axis coupling. Use combined
-        // wrapper that accepts both x and y as a pair: emit points directly.
-        $px = static function (float $x, float $y) use ($a, $c, $e, $origTx): float {
-            return $origTx($a * $x + $c * $y + $e);
-        };
-        $py = static function (float $x, float $y) use ($b, $d, $f, $origTy): float {
-            return $origTy($b * $x + $d * $y + $f);
-        };
-
-        $tag = $el->getName();
-        match ($tag) {
-            'rect' => self::withShapeOpacity($el, $page, static fn () => self::renderRectXY($el, $page, $px, $py, $effScale, $scaleY)),
-            'line' => self::withShapeOpacity($el, $page, static fn () => self::renderLineXY($el, $page, $px, $py, $effScale)),
-            'circle' => self::withShapeOpacity($el, $page, static fn () => self::renderEllipseXY($el, $page, $px, $py, $effScale, true)),
-            'ellipse' => self::withShapeOpacity($el, $page, static fn () => self::renderEllipseXY($el, $page, $px, $py, $effScale, false)),
-            'polygon' => self::withShapeOpacity($el, $page, static fn () => self::renderPolygonXY($el, $page, $px, $py, true, $effScale)),
-            'polyline' => self::withShapeOpacity($el, $page, static fn () => self::renderPolygonXY($el, $page, $px, $py, false, $effScale)),
-            'path' => self::withShapeOpacity($el, $page, static fn () => self::renderPathXY($el, $page, $px, $py, $effScale)),
-            'text' => self::renderTextXY($el, $page, $px, $py, $effScale),
-            'g' => self::walkElementXY($el, $page, $px, $py, $effScale, $scaleY),
+        self::enter($el);
+        match ($el->getName()) {
+            'rect' => self::withDash($el, $page, $scaleX, static fn () => self::withShapeOpacity($el, $page, static fn () => self::renderRectXY($el, $page, $px, $py, $scaleX, $scaleY))),
+            'line' => self::withDash($el, $page, $scaleX, static fn () => self::withShapeOpacity($el, $page, static fn () => self::renderLineXY($el, $page, $px, $py, $scaleX))),
+            'circle' => self::withDash($el, $page, $scaleX, static fn () => self::withShapeOpacity($el, $page, static fn () => self::renderEllipseXY($el, $page, $px, $py, $scaleX, true))),
+            'ellipse' => self::withDash($el, $page, $scaleX, static fn () => self::withShapeOpacity($el, $page, static fn () => self::renderEllipseXY($el, $page, $px, $py, $scaleX, false))),
+            'polygon' => self::withDash($el, $page, $scaleX, static fn () => self::withShapeOpacity($el, $page, static fn () => self::renderPolygonXY($el, $page, $px, $py, true, $scaleX))),
+            'polyline' => self::withDash($el, $page, $scaleX, static fn () => self::withShapeOpacity($el, $page, static fn () => self::renderPolygonXY($el, $page, $px, $py, false, $scaleX))),
+            'path' => self::withDash($el, $page, $scaleX, static fn () => self::withShapeOpacity($el, $page, static fn () => self::renderPathXY($el, $page, $px, $py, $scaleX))),
+            'text' => self::renderTextXY($el, $page, $px, $py, $scaleX),
+            'g' => self::walkElementXY($el, $page, $m, $scaleX, $scaleY),
             default => null,
         };
     }
@@ -609,39 +622,121 @@ final class SvgRenderer
     }
 
     /**
-     * Walk children with (px, py) cross-coupled point transformers.
+     * Draws a shape with its `stroke-dasharray` and `stroke-dashoffset`,
+     * scaled to the page as its stroke width is. The pattern lives in its
+     * own graphics state, so it never reaches the next shape. A shape
+     * without a stroke, or with a solid one, is drawn as it is.
      *
-     * @param  callable(float, float): float  $px
-     * @param  callable(float, float): float  $py
+     * @param  \Closure(): mixed  $draw
      */
-    private static function walkElementXY(\SimpleXMLElement $el, Page $page, callable $px, callable $py, float $scaleX, float $scaleY): void
+    private static function withDash(\SimpleXMLElement $el, Page $page, float $scale, \Closure $draw): void
     {
+        $dash = self::dashPattern($el, $scale);
+        if ($dash === null) {
+            $draw();
+
+            return;
+        }
+        // A line strokes black by default here; other shapes only when asked.
+        $stroke = self::inheritedProperty($el, 'stroke') ?? ($el->getName() === 'line' ? '#000' : null);
+        if (! self::parseColor($stroke)[3]) {
+            $draw();
+
+            return;
+        }
+        $page->withLineDashPattern($dash[0], $dash[1], $draw);
+    }
+
+    /**
+     * The dash pattern of an element's stroke in page units, with its
+     * phase — or null for a solid stroke. As SVG defines: `none`, an
+     * invalid list (a negative length, a length that is not one) and a
+     * list of zeros are solid; a list of odd length is repeated once.
+     *
+     * @return array{0: list<float>, 1: float}|null
+     */
+    private static function dashPattern(\SimpleXMLElement $el, float $scale): ?array
+    {
+        $raw = trim((string) self::inheritedProperty($el, 'stroke-dasharray'));
+        if ($raw === '' || strtolower($raw) === 'none') {
+            return null;
+        }
+        $tokens = preg_split('@\s*,\s*|\s+@', $raw) ?: [];
+        $lengths = [];
+        foreach ($tokens as $token) {
+            $length = self::dashLength($token);
+            if ($length === null || $length < 0) {
+                return null;
+            }
+            $lengths[] = $length;
+        }
+        if ($lengths === [] || array_sum($lengths) <= 0) {
+            return null;
+        }
+        if (count($lengths) % 2 === 1) {
+            $lengths = [...$lengths, ...$lengths];
+        }
+        $pattern = array_map(static fn (float $l): float => $l * $scale, $lengths);
+
+        // The offset may be negative or longer than the pattern; the PDF
+        // phase is the same point within one period.
+        $offset = self::dashLength(trim((string) self::inheritedProperty($el, 'stroke-dashoffset'))) ?? 0.0;
+        $period = array_sum($pattern);
+        $phase = fmod($offset * $scale, $period);
+        if ($phase < 0) {
+            $phase += $period;
+        }
+
+        return [$pattern, $phase];
+    }
+
+    /**
+     * A dash length in user units: a number, bare or in px, or in an
+     * absolute unit (pt, pc, mm, cm, in). Null for anything else.
+     */
+    private static function dashLength(string $token): ?float
+    {
+        if (preg_match('@^([+-]?(?:\d+\.?\d*|\.\d+)(?:e[+-]?\d+)?)(px|pt|pc|mm|cm|in)?$@i', $token, $m) !== 1) {
+            return null;
+        }
+        $factor = match (strtolower($m[2] ?? '')) {
+            'pt' => 4 / 3,
+            'pc' => 16.0,
+            'mm' => 96 / 25.4,
+            'cm' => 96 / 2.54,
+            'in' => 96.0,
+            default => 1.0,
+        };
+
+        return (float) $m[1] * $factor;
+    }
+
+    /**
+     * Walks a group's children under $m, the group's mapping to the page.
+     *
+     * @param  array{0: float, 1: float, 2: float, 3: float, 4: float, 5: float}  $m
+     */
+    private static function walkElementXY(\SimpleXMLElement $el, Page $page, array $m, float $scaleX, float $scaleY): void
+    {
+        array_unshift(self::$parents, $el);
         foreach ($el->children() as $child) {
             // A child's own transform applies inside its group's.
-            $cpx = $px;
-            $cpy = $py;
-            $cScale = $scaleX;
             $matrix = isset($child['transform']) ? self::parseTransform((string) $child['transform']) : null;
-            if ($matrix !== null) {
-                [$a, $b, $c, $d, $e, $f] = $matrix;
-                $cpx = static fn (float $x, float $y): float => $px($a * $x + $c * $y + $e, $b * $x + $d * $y + $f);
-                $cpy = static fn (float $x, float $y): float => $py($a * $x + $c * $y + $e, $b * $x + $d * $y + $f);
-                $cScale = $scaleX * sqrt(max(abs($a * $d - $b * $c), 1e-9));
+            if ($matrix === null) {
+                self::drawTransformed($child, $page, $m, $scaleX, $scaleY);
+
+                continue;
             }
-            $tag = $child->getName();
-            match ($tag) {
-                'rect' => self::withShapeOpacity($child, $page, static fn () => self::renderRectXY($child, $page, $cpx, $cpy, $cScale, $scaleY)),
-                'line' => self::withShapeOpacity($child, $page, static fn () => self::renderLineXY($child, $page, $cpx, $cpy, $cScale)),
-                'circle' => self::withShapeOpacity($child, $page, static fn () => self::renderEllipseXY($child, $page, $cpx, $cpy, $cScale, true)),
-                'ellipse' => self::withShapeOpacity($child, $page, static fn () => self::renderEllipseXY($child, $page, $cpx, $cpy, $cScale, false)),
-                'polygon' => self::withShapeOpacity($child, $page, static fn () => self::renderPolygonXY($child, $page, $cpx, $cpy, true, $cScale)),
-                'polyline' => self::withShapeOpacity($child, $page, static fn () => self::renderPolygonXY($child, $page, $cpx, $cpy, false, $cScale)),
-                'path' => self::withShapeOpacity($child, $page, static fn () => self::renderPathXY($child, $page, $cpx, $cpy, $cScale)),
-                'text' => self::renderTextXY($child, $page, $cpx, $cpy, $cScale),
-                'g' => self::walkElementXY($child, $page, $cpx, $cpy, $cScale, $scaleY),
-                default => null,
-            };
+            [$a, $b, $c, $d] = $matrix;
+            self::drawTransformed(
+                $child,
+                $page,
+                self::multiplyMatrix($m, $matrix),
+                $scaleX * sqrt(max(abs($a * $d - $b * $c), 1e-9)),
+                $scaleY,
+            );
         }
+        array_shift(self::$parents);
     }
 
     /**

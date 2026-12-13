@@ -633,6 +633,32 @@ final class Page implements AppearanceResources
         return $this;
     }
 
+    /**
+     * Runs `$draw` with a dash pattern inside its own graphics state
+     * (q … Q), so the pattern ends with it. An empty pattern draws solid
+     * and adds nothing to the content stream.
+     *
+     * @param  list<float>  $pattern  alternating on/off lengths
+     * @param  callable(): mixed  $draw
+     */
+    public function withLineDashPattern(array $pattern, float $phase, callable $draw): self
+    {
+        if ($pattern === []) {
+            $draw();
+
+            return $this;
+        }
+        $this->stream->pushGraphicsState();
+        $this->stream->setLineDashPattern($pattern, $phase);
+        try {
+            $draw();
+        } finally {
+            $this->stream->popGraphicsState();
+        }
+
+        return $this;
+    }
+
     /** Set line cap (0=butt, 1=round, 2=projecting square). */
     public function setLineCap(int $cap): self
     {
@@ -917,6 +943,50 @@ final class Page implements AppearanceResources
         $this->stream->emitEndMarkedContent();
 
         return $this;
+    }
+
+    /**
+     * Where the page's content stands. See {@see ContentStream::mark()}.
+     *
+     * @internal
+     *
+     * @return array{0: int, 1: array<string, mixed>}
+     */
+    public function contentMark(): array
+    {
+        return $this->stream->mark();
+    }
+
+    /**
+     * The page's properties other than its content stream: fonts, images,
+     * annotations, counters and the like. Comparing two snapshots tells
+     * whether drawing added anything to the page beyond content.
+     *
+     * @internal
+     *
+     * @return array<string, mixed>
+     */
+    public function stateExceptContent(): array
+    {
+        $state = get_object_vars($this);
+        unset($state['stream']);
+
+        return $state;
+    }
+
+    /**
+     * Draws the content between two marks again. See
+     * {@see ContentStream::rewrite()}.
+     *
+     * @internal
+     *
+     * @param  array{0: int, 1: array<string, mixed>}  $from
+     * @param  array{0: int, 1: array<string, mixed>}  $to
+     * @param  \Closure(): void  $draw
+     */
+    public function rewriteContent(array $from, array $to, \Closure $draw): bool
+    {
+        return $this->stream->rewrite($from, $to, $draw);
     }
 
     /**

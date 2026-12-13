@@ -47,9 +47,11 @@ final class Document
     private \SplObjectStorage $importedForms;
 
     /**
-     * Named destinations for internal links and bookmarks.
+     * Named destinations for internal links and bookmarks. A name that is a
+     * decimal integer, such as '1', is stored under an int key, as PHP does
+     * with any array key.
      *
-     * @var array<string, array{page: Page, x: float, y: float}>
+     * @var array<array-key, array{page: Page, x: float, y: float}>
      */
     private array $namedDestinations = [];
 
@@ -911,7 +913,10 @@ final class Document
     }
 
     /**
-     * @return array<string, array{page: Page, x: float, y: float}>
+     * Keyed by name. A name that is a decimal integer, such as '1', comes
+     * back as an int key.
+     *
+     * @return array<array-key, array{page: Page, x: float, y: float}>
      */
     public function namedDestinations(): array
     {
@@ -1460,7 +1465,7 @@ final class Document
                 $pageObjId = $pageObjectIdMap[$dest['page']];
                 $entries[] = sprintf(
                     '%s [%d 0 R /XYZ %s %s 0]',
-                    $this->pdfString($name),
+                    $this->pdfString((string) $name),
                     $pageObjId,
                     $this->fmt($dest['x']),
                     $this->fmt($dest['y']),
