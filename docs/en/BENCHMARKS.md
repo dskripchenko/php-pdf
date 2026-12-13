@@ -30,9 +30,10 @@ Wall-time is measured with `hrtime(true)`; memory with
 | `invoice` | 100 pages × 50 rows; each page has an `<h1>` heading and a 4-column table. |
 | `images`  | 20 pages × 4 JPEG thumbnails (250 × 180 pt each).     |
 | `html`    | One `<h1>`, two `<h2>` sections, 24 paragraphs of Lorem with bold/italic/link plus bullet lists. ~5 pages. |
+| `svg`     | 10 pages, each a different metrics-dashboard SVG: 12 panels of line, bar, scatter and area charts with gridlines and labels, ~1,200 shapes. |
 
-FPDF has no HTML support and is therefore skipped on the `html`
-scenario.
+FPDF has no HTML or SVG support and is therefore skipped on the
+`html` and `svg` scenarios.
 
 ## How to reproduce
 
@@ -44,11 +45,11 @@ composer bench          # installs pinned competitors, runs, prints tables
 
 Machine-readable output lands in `scripts/bench/out/results.{json,csv}`.
 
-**Environment (2026-10-18):**
+**Environment (2026-12-13):**
 
 - PHP 8.5.10 (CLI, opcache disabled (CLI default))
-- Darwin 27.0.0 arm64
-- dskripchenko/php-pdf v1.19.1
+- Darwin 27.2.0 arm64
+- dskripchenko/php-pdf v1.29.0
 - dompdf/dompdf v3.1.5
 - mpdf/mpdf v8.3.1
 - setasign/fpdf 1.9.0
@@ -61,20 +62,20 @@ Machine-readable output lands in `scripts/bench/out/results.{json,csv}`.
 | Library | Wall time (ms) | Peak memory | Output size |
 |---|---:|---:|---:|
 | fpdf | 0.9 | 4.0 MB | 1.3 KB |
-| phppdf | 5.0 | 8.0 MB | 0.8 KB |
-| dompdf | 11.7 | 8.0 MB | 1.1 KB |
-| tcpdf | 15.0 | 16.0 MB | 6.5 KB |
-| mpdf | 29.4 | 20.0 MB | 14 KB |
+| phppdf | 5.5 | 8.0 MB | 0.8 KB |
+| dompdf | 11.5 | 8.0 MB | 1.1 KB |
+| tcpdf | 13.8 | 16.0 MB | 6.5 KB |
+| mpdf | 28.5 | 20.0 MB | 14 KB |
 
 ### 100-page invoice (50 rows/page)
 
 | Library | Wall time (ms) | Peak memory | Output size |
 |---|---:|---:|---:|
-| fpdf | 26.4 | 6.0 MB | 198 KB |
-| phppdf | 632.4 | 50.0 MB | 194 KB |
-| tcpdf | 1342.2 | 26.0 MB | 462 KB |
-| mpdf | 2299.5 | 30.0 MB | 811 KB |
-| dompdf | 9156.0 | 350.0 MB | 2316 KB |
+| fpdf | 25.3 | 6.0 MB | 198 KB |
+| phppdf | 213.7 | 28.0 MB | 195 KB |
+| tcpdf | 1307.3 | 28.0 MB | 462 KB |
+| mpdf | 2261.8 | 30.0 MB | 811 KB |
+| dompdf | 8776.3 | 350.0 MB | 2316 KB |
 
 ### Image grid (20 pages × 4 JPEGs)
 
@@ -82,18 +83,28 @@ Machine-readable output lands in `scripts/bench/out/results.{json,csv}`.
 |---|---:|---:|---:|
 | fpdf | 1.0 | 4.0 MB | 7.0 KB |
 | phppdf | 7.7 | 8.0 MB | 8.8 KB |
-| tcpdf | 16.9 | 16.0 MB | 33 KB |
-| dompdf | 31.8 | 10.0 MB | 4.7 KB |
-| mpdf | 36.5 | 20.0 MB | 24 KB |
+| tcpdf | 15.5 | 16.0 MB | 33 KB |
+| dompdf | 31.4 | 10.0 MB | 4.7 KB |
+| mpdf | 35.7 | 20.0 MB | 24 KB |
 
 ### HTML → PDF article (~5 pages)
 
 | Library | Wall time (ms) | Peak memory | Output size |
 |---|---:|---:|---:|
-| phppdf | 15.2 | 8.0 MB | 12 KB |
-| tcpdf | 38.0 | 16.0 MB | 49 KB |
-| dompdf | 48.1 | 12.0 MB | 19 KB |
-| mpdf | 61.9 | 20.0 MB | 55 KB |
+| phppdf | 12.8 | 8.0 MB | 9.2 KB |
+| tcpdf | 36.8 | 16.0 MB | 49 KB |
+| dompdf | 47.7 | 12.0 MB | 19 KB |
+| mpdf | 62.0 | 20.0 MB | 55 KB |
+| fpdf | _skipped_ (not implemented) | — | — |
+
+### SVG dashboards (10 pages, ~1,200 shapes each)
+
+| Library | Wall time (ms) | Peak memory | Output size |
+|---|---:|---:|---:|
+| phppdf | 225.3 | 14.0 MB | 776 KB |
+| mpdf | 280.0 | 24.0 MB | 723 KB |
+| dompdf | 341.8 | 24.0 MB | 1134 KB |
+| tcpdf | 991.0 | 45.1 MB | 5846 KB |
 | fpdf | _skipped_ (not implemented) | — | — |
 
 ---
