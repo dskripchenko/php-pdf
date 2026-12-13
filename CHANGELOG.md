@@ -6,6 +6,8 @@ versioning follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [1.30.0] — 2026-12-13
+
 ### Added
 - `Page::addExternalLink()`, `addInternalLink()`, `addNamedActionLink()`,
   `addJavaScriptLink()` and `addLaunchLink()` take an optional `$contents`,
