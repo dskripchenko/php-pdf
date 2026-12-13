@@ -373,7 +373,7 @@ composer install
 vendor/bin/phpunit
 ```
 
-2.480+ Tests, ~120k Assertions, laufen im CI auf PHP 8.2 / 8.3 / 8.4 / 8.5 (siehe den [Tests-Workflow](https://github.com/dskripchenko/php-pdf/actions/workflows/tests.yml)).
+2.480+ Tests, ~120k Assertions, laufen im CI auf PHP 8.2 / 8.3 / 8.4 / 8.5 / 8.6 (siehe den [Tests-Workflow](https://github.com/dskripchenko/php-pdf/actions/workflows/tests.yml)).
 
 ---
 

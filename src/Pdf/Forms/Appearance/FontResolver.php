@@ -35,7 +35,7 @@ final class FontResolver
     /** @var array<string,SimpleFont> */
     private array $standard = [];
 
-    /** @var array<string,UnicodeFont> */
+    /** @var array<int,UnicodeFont> */
     private array $unicode = [];
 
     public function __construct(
@@ -175,7 +175,7 @@ final class FontResolver
         if ($ttf === null) {
             return null;
         }
-        $key = spl_object_hash($ttf);
+        $key = spl_object_id($ttf);
 
         return $this->unicode[$key] ??= new UnicodeFont($this->graph, $ttf);
     }
