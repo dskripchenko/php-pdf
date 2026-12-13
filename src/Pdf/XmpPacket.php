@@ -58,6 +58,9 @@ XMP;
     public static function build(array $info, string $producer, array $fallback = [], array $identification = []): string
     {
         $value = static fn (string $key): string => self::xmlEscape($info[$key] ?? $fallback[$key] ?? '');
+        // A date that is not in PDF form has no XMP equivalent; it is left
+        // out rather than written as it is, which would not be a valid XMP
+        // date (or valid XML).
         $created = isset($info['CreationDate'])
             ? self::xmpDate($info['CreationDate'])
             : (new \DateTimeImmutable)->format('Y-m-d\TH:i:sP');
@@ -80,8 +83,12 @@ XMP;
             $properties[] = "<xmp:CreatorTool>$creator</xmp:CreatorTool>";
         }
         $properties[] = '<pdf:Producer>'.self::xmlEscape($info['Producer'] ?? $producer).'</pdf:Producer>';
-        $properties[] = "<xmp:CreateDate>$created</xmp:CreateDate>";
-        $properties[] = "<xmp:ModifyDate>$modified</xmp:ModifyDate>";
+        if ($created !== null) {
+            $properties[] = "<xmp:CreateDate>$created</xmp:CreateDate>";
+        }
+        if ($modified !== null) {
+            $properties[] = "<xmp:ModifyDate>$modified</xmp:ModifyDate>";
+        }
 
         $namespaces = '';
         foreach ($identification as $prefix => $values) {
@@ -119,12 +126,13 @@ XMP;
 
     /**
      * A PDF date (D:YYYYMMDDHHmmSS with an optional Z or +HH'mm' offset,
-     * later fields optional) as an XMP date, the same instant.
+     * later fields optional) as an XMP date, the same instant. Null for
+     * anything else.
      */
-    private static function xmpDate(string $pdfDate): string
+    private static function xmpDate(string $pdfDate): ?string
     {
         if (preg_match("/^D:(\\d{4})(\\d{2})?(\\d{2})?(\\d{2})?(\\d{2})?(\\d{2})?(?:(Z)|([+-])(\\d{2})'?(\\d{2})?'?)?\$/", $pdfDate, $m) !== 1) {
-            return $pdfDate;
+            return null;
         }
         $offset = match (true) {
             ($m[8] ?? '') !== '' => $m[8].$m[9].':'.(($m[10] ?? '') !== '' ? $m[10] : '00'),

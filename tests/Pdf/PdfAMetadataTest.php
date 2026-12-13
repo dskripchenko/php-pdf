@@ -145,6 +145,33 @@ final class PdfAMetadataTest extends TestCase
         self::assertStringContainsString('Smith &amp; Sons &lt;draft&gt;', self::xmp($pdf->toBytes()));
     }
 
+    #[Test]
+    public function a_date_not_in_pdf_form_is_left_out_of_the_xmp(): void
+    {
+        $pdf = PdfDocument::new(compressStreams: false);
+        $pdf->addPage();
+        $pdf->metadata(
+            creationDate: new \DateTimeImmutable('2026-03-02 10:15:30', new \DateTimeZone('UTC')),
+            custom: ['ModDate' => 'yesterday <noon>'],
+        );
+        $pdf->enablePdfA(new PdfAConfig($this->iccPath));
+        $xmp = self::xmp($pdf->toBytes());
+
+        self::assertStringContainsString('<xmp:CreateDate>2026-03-02T10:15:30+00:00</xmp:CreateDate>', $xmp);
+        self::assertStringNotContainsString('<xmp:ModifyDate>', $xmp);
+        self::assertStringNotContainsString('yesterday', $xmp);
+        self::assertNotFalse(simplexml_load_string($xmp), 'XMP is not well-formed XML');
+    }
+
+    #[Test]
+    public function a_creation_date_not_in_pdf_form_is_left_out_of_the_xmp(): void
+    {
+        $xmp = (new PdfAConfig($this->iccPath))->xmpMetadata(info: ['CreationDate' => '2026-03-02']);
+
+        self::assertStringNotContainsString('<xmp:CreateDate>', $xmp);
+        self::assertStringNotContainsString('<xmp:ModifyDate>', $xmp);
+    }
+
     private static function xmp(string $bytes): string
     {
         self::assertSame(1, preg_match('@<x:xmpmeta.*?</x:xmpmeta>@s', $bytes, $m), 'no XMP packet');

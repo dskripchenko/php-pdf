@@ -4,6 +4,117 @@ All notable changes to `dskripchenko/php-pdf` are documented in this file.
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/);
 versioning follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Added
+- `Page::addExternalLink()`, `addInternalLink()`, `addNamedActionLink()`,
+  `addJavaScriptLink()` and `addLaunchLink()` take an optional `$contents`,
+  a description of the link written as its `/Contents`, which screen
+  readers announce and PDF/UA requires.
+
+### Fixed
+- PDF/A: the XMP packet is built from the `/Info` values, as PDF/A
+  requires every `/Info` entry to match its XMP property. A document that
+  set a producer, creator or creation date failed PDF/A-1b, and the XMP
+  changed on every render even with a fixed creation date. Subject,
+  Keywords, Creator and the modification date now go into the XMP too;
+  empty properties are left out instead of written empty. A date in
+  `/Info` that is not in PDF form is left out of the XMP rather than
+  copied into it as it is.
+- PDF/A: the `PdfAConfig` title and author also go into `/Info` when the
+  metadata sets none, so `/Info` and XMP agree.
+- `/Info` dates are written in UTC. A date in another time zone was written
+  with its local clock time but a `+00'00'` offset, so hours off.
+- Links, form widgets and markup annotations carry the Print flag
+  (`/F 4`), which PDF/A requires on every annotation; a PDF/A document
+  with a link or a form field failed validation. Markup annotations still
+  have no appearance stream, which PDF/A also requires.
+## [1.29.0] — 2026-12-13
+
+### Changed
+- Rendering is faster and uses less memory; output is the same bytes as
+  before, except as noted below. A 100-page invoice of tables renders about
+  4× faster in half the memory, an HTML article and SVG dashboards about
+  1.8× faster; long text in an embedded font takes a fraction of the
+  memory.
+  - A document that never shows the page total (`Field::totalPages()`,
+    `NUMPAGES`) is laid out once instead of twice. When the total appears
+    only in headers and footers, they are drawn again with the real count
+    in place; a second pass still runs when the total is in the body, when
+    a header or footer would take another height, or when the redraw would
+    add an annotation or a resource.
+  - Text widths are cached for the length of a render, top-aligned cells
+    are no longer measured twice, and elements without a style share one
+    default style instead of a copy each.
+  - SVG composes nested transforms into one matrix and takes inherited
+    properties from the tree walk instead of an XPath query per shape.
+    Coordinates can differ from before in the fourth decimal.
+  - Text in an embedded font below U+0590 (Latin, Greek, Cyrillic) is
+    decoded without the shaping scans, and drawn text goes from codepoints
+    to glyph ids without filling the glyph cache.
+
+### Added
+- `RunStyle::default()`, `ParagraphStyle::default()` and
+  `CellStyle::default()` give the shared all-defaults style. The `$style`
+  parameters of `Run`, `Paragraph`, `Cell` and the `Field` factories accept
+  `null` for it; omitting them works as before.
+- `KerningTable::lookupRun()` gives the kerning of a whole glyph run,
+  `TtfFile::glyphIdsForChars()` maps a list of codepoints in one call, and
+  `StandardFontMetrics::stringWidth()` sums the widths of a string in a
+  base-14 font.
+- Benchmarks gain an SVG dashboards scenario.
+
+## [1.28.1] — 2026-12-13
+
+### Fixed
+- A named destination whose name is a decimal integer — a heading with
+  `id="1"`, say — stopped the write with a `TypeError`, so the document was
+  never built. PHP stores such a name as an int array key; it is now
+  written as the string it was given. `Pdf\Document::namedDestinations()`
+  documents the int key it returns for such a name.
+- With an embedded font, a document of more than about 2,048 distinct words
+  printed wrong numbers: once the glyph cache began to drop entries, a word
+  such as `1` could come back with the glyphs of `15`. Strings longer than
+  32 bytes now go to a small cache of their own, so long lines no longer
+  fill the large one; on long text that takes memory from 18.9 to 6.6 MB.
+- In a long-running process (Octane, queue workers), a PDF could embed the
+  subset of a font freed earlier instead of its own: the subset cache was
+  keyed by an object id that PHP reuses. Each font now has an id of its
+  own.
+
+## [1.28.0] — 2026-11-14
+
+### Added
+- `ReaderDocument::text()` extracts the plain text of a PDF:
+  `Pdf\Reader\Text\TextExtractor` interprets the text operators of each
+  page and the form XObjects it draws; `FontDecoder` turns codes into text
+  through `/ToUnicode` maps (`ToUnicodeMap`: code space, `bfchar`, `bfrange`
+  with arrays), simple-font encodings (`SimpleEncodings`: Standard,
+  WinAnsi, MacRoman) and `/Differences` named by the Adobe Glyph List
+  (`GlyphNames`: the Latin set, `uniXXXX`, `uXXXX`, Cyrillic `afii`,
+  ligatures with `_`); widths from `/Widths` and `/W` place the glyphs, so
+  lines and word spaces follow the page. Typographic ligatures are written
+  out. Inline images are skipped; a broken stream gives the text read up to
+  the break.
+
+## [1.27.0] — 2026-11-09
+
+### Added
+- `Page::withLineDashPattern()` draws inside a graphics state of its own
+  with a dash pattern, so the pattern ends with the drawing;
+  `ContentStream::pushGraphicsState()` saves the state without an
+  ExtGState.
+
+### Fixed
+- SVG ignored `stroke-dasharray` and `stroke-dashoffset`, so dashed lines —
+  a chart's guide line, say — printed solid. Lines, polylines, polygons,
+  paths, rectangles, circles and ellipses now stroke with dashes, under
+  transforms too, scaled as their stroke width. The properties are read
+  from the element, its `style`, a style sheet or a group, as SVG resolves
+  them. `none`, a negative length, a list of zeros or a length in a
+  relative unit (`%`, `em`) strokes solid; a list of odd length is
+  repeated once. The pattern does not reach the next shape.
+
 ## [1.26.0] — 2026-10-27
 
 ### Added

@@ -47,9 +47,11 @@ final class Document
     private \SplObjectStorage $importedForms;
 
     /**
-     * Named destinations for internal links and bookmarks.
+     * Named destinations for internal links and bookmarks. A name that is a
+     * decimal integer, such as '1', is stored under an int key, as PHP does
+     * with any array key.
      *
-     * @var array<string, array{page: Page, x: float, y: float}>
+     * @var array<array-key, array{page: Page, x: float, y: float}>
      */
     private array $namedDestinations = [];
 
@@ -1048,7 +1050,10 @@ final class Document
     }
 
     /**
-     * @return array<string, array{page: Page, x: float, y: float}>
+     * Keyed by name. A name that is a decimal integer, such as '1', comes
+     * back as an int key.
+     *
+     * @return array<array-key, array{page: Page, x: float, y: float}>
      */
     public function namedDestinations(): array
     {
@@ -1614,7 +1619,7 @@ final class Document
                 $pageObjId = $pageObjectIdMap[$dest['page']];
                 $entries[] = sprintf(
                     '%s [%d 0 R /XYZ %s %s 0]',
-                    $this->pdfString($name),
+                    $this->pdfString((string) $name),
                     $pageObjId,
                     $this->fmt($dest['x']),
                     $this->fmt($dest['y']),
@@ -3007,7 +3012,7 @@ final class Document
         switch ($ann['kind']) {
             case 'text':
                 return sprintf(
-                    '<< /Type /Annot /Subtype /Text /Rect %s%s%s%s /Name /%s >>',
+                    '<< /Type /Annot /Subtype /Text /Rect %s /F 4%s%s%s /Name /%s >>',
                     $rect, $contentsPart, $titlePart, $colorPart, $ann['icon'],
                 );
             case 'highlight':
@@ -3031,7 +3036,7 @@ final class Document
                 );
 
                 return sprintf(
-                    '<< /Type /Annot /Subtype /%s /Rect %s /QuadPoints %s%s%s >>',
+                    '<< /Type /Annot /Subtype /%s /Rect %s /F 4 /QuadPoints %s%s%s >>',
                     $subtype, $rect, $qp, $contentsPart, $colorPart,
                 );
             case 'freetext':
@@ -3050,7 +3055,7 @@ final class Document
                 $da = sprintf('(/Helv %s Tf %s)', $this->fmt($fontSize), $daColor);
 
                 return sprintf(
-                    '<< /Type /Annot /Subtype /FreeText /Rect %s%s /DA %s >>',
+                    '<< /Type /Annot /Subtype /FreeText /Rect %s /F 4%s /DA %s >>',
                     $rect, $contentsPart, $da,
                 );
             case 'square':
@@ -3065,7 +3070,7 @@ final class Document
                 }
 
                 return sprintf(
-                    '<< /Type /Annot /Subtype /%s /Rect %s%s%s%s%s >>',
+                    '<< /Type /Annot /Subtype /%s /Rect %s /F 4%s%s%s%s >>',
                     $subtype, $rect, $colorPart, $icPart, $bs, $contentsPart,
                 );
             case 'line':
@@ -3076,12 +3081,12 @@ final class Document
                 $bs = sprintf(' /BS << /Type /Border /W %s /S /S >>', $this->fmt((float) $ann['borderWidth']));
 
                 return sprintf(
-                    '<< /Type /Annot /Subtype /Line /Rect %s%s%s%s%s >>',
+                    '<< /Type /Annot /Subtype /Line /Rect %s /F 4%s%s%s%s >>',
                     $rect, $linePart, $colorPart, $bs, $contentsPart,
                 );
             case 'stamp':
                 return sprintf(
-                    '<< /Type /Annot /Subtype /Stamp /Rect %s /Name /%s%s >>',
+                    '<< /Type /Annot /Subtype /Stamp /Rect %s /F 4 /Name /%s%s >>',
                     $rect, $ann['stampName'], $contentsPart,
                 );
             case 'ink':
@@ -3097,7 +3102,7 @@ final class Document
                 $bs = sprintf(' /BS << /Type /Border /W %s /S /S >>', $this->fmt((float) $ann['borderWidth']));
 
                 return sprintf(
-                    '<< /Type /Annot /Subtype /Ink /Rect %s%s%s%s%s >>',
+                    '<< /Type /Annot /Subtype /Ink /Rect %s /F 4%s%s%s%s >>',
                     $rect, $inkList, $colorPart, $bs, $contentsPart,
                 );
             case 'polygon':
@@ -3117,7 +3122,7 @@ final class Document
                 $bs = sprintf(' /BS << /Type /Border /W %s /S /S >>', $this->fmt((float) $ann['borderWidth']));
 
                 return sprintf(
-                    '<< /Type /Annot /Subtype /%s /Rect %s%s%s%s%s%s >>',
+                    '<< /Type /Annot /Subtype /%s /Rect %s /F 4%s%s%s%s%s >>',
                     $subtype, $rect, $verticesPart, $colorPart, $icPart, $bs, $contentsPart,
                 );
             default:
