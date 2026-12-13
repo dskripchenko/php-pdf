@@ -363,8 +363,8 @@ $failures += $emit('pdfa-2b-signed', new Document(
 
 // PDF/UA-1: a tagged document built on the low-level writer, as a layout
 // engine on top of php-pdf would — headings, a paragraph with a link held
-// in its Link element, a table whose header cells have a scope, and a
-// running footer marked as an artifact. pdfua-1 is PDF/UA alone;
+// in its Link element, a table whose header cells have a scope, a link
+// wrapped onto two lines, and a running footer marked as an artifact. pdfua-1 is PDF/UA alone;
 // pdfa-2u-ua1 is the same document as PDF/A-2u too, checked against both.
 $pdfUaReference = function (?PdfAConfig $pdfA) use ($fontDir): PdfDocument {
     $regular = new PdfFont(TtfFile::fromFile($fontDir.'/LiberationSans-Regular.ttf'));
@@ -422,6 +422,21 @@ $pdfUaReference = function (?PdfAConfig $pdfA) use ($fontDir): PdfDocument {
         $page->strokeLine(72, $y - 6, 372, $y - 6, 0.5, 0.6, 0.6, 0.6);
         $page->endMarkedContent();
     }
+    $pdf->endStructContainer();
+
+    // A link that wraps onto a second line: one Link element holds the
+    // text and the annotation of each line.
+    $pdf->beginStructContainer('P', $page);
+    $leaf('Span', fn () => $page->showEmbeddedText('The accessibility requirements are set out in the', 72, 560, $regular, 11));
+    $pdf->beginStructContainer('Link', $page);
+    $leaf('Span', fn () => $page->showEmbeddedText('PDF/UA', 326, 560, $regular, 11, 0.1, 0.2, 0.6));
+    $page->addExternalLink(326, 556, 40, 14, 'https://pdfa.org/resource/iso-14289-pdfua/', 'ISO 14289 on the PDF Association website');
+    $pdf->placeLinkInStructure($page);
+    $leaf('Span', fn () => $page->showEmbeddedText('standard, ISO 14289', 72, 546, $regular, 11, 0.1, 0.2, 0.6));
+    $page->addExternalLink(72, 542, 110, 14, 'https://pdfa.org/resource/iso-14289-pdfua/', 'ISO 14289 on the PDF Association website');
+    $pdf->placeLinkInStructure($page);
+    $pdf->endStructContainer();
+    $leaf('Span', fn () => $page->showEmbeddedText('.', 182, 546, $regular, 11));
     $pdf->endStructContainer();
     $pdf->endStructContainer();
 

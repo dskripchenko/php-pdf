@@ -114,6 +114,54 @@ final class TaggedLinkPlacementTest extends TestCase
         $pdf->placeLinkInStructure($page);
     }
 
+    #[Test]
+    public function placing_the_same_link_twice_throws(): void
+    {
+        $pdf = PdfDocument::new(compressStreams: false);
+        $pdf->enableTagged();
+        $page = $pdf->addPage();
+        $page->addExternalLink(10, 10, 50, 10, 'https://example.com', 'Example');
+        $pdf->placeLinkInStructure($page);
+
+        $this->expectException(\LogicException::class);
+        $pdf->placeLinkInStructure($page);
+    }
+
+    #[Test]
+    public function a_link_container_holds_every_annotation_placed_in_it(): void
+    {
+        // A link that wraps onto a second line has an annotation per line,
+        // and both belong to the one Link element.
+        $pdf = PdfDocument::new(compressStreams: false);
+        $pdf->enableTagged();
+        $page = $pdf->addPage();
+        $pdf->beginStructContainer('P', $page);
+        $pdf->beginStructContainer('Link', $page);
+        $pdf->addStructElement('Span', $page->nextMcid(), $page);
+        $page->addExternalLink(400, 700, 150, 12, 'https://example.com', 'Example');
+        $pdf->placeLinkInStructure($page);
+        $pdf->addStructElement('Span', $page->nextMcid(), $page);
+        $page->addExternalLink(72, 686, 80, 12, 'https://example.com', 'Example');
+        $pdf->placeLinkInStructure($page);
+        $pdf->endStructContainer();
+        $pdf->endStructContainer();
+        $bytes = $pdf->toBytes();
+
+        $elems = self::structElements($bytes);
+        $link = self::single($elems, 'Link');
+        self::assertMatchesRegularExpression('@^\[\d+ 0 R \d+ 0 R << /Type /OBJR /Obj \d+ 0 R >> << /Type /OBJR /Obj \d+ 0 R >>\]$@', $link['K']);
+        // Both annotations point back at that element.
+        $linkId = array_search('Link', array_map(fn (array $e) => $e['S'], $elems), true);
+        preg_match_all('@/Subtype /Link\b.*?/StructParent (\d+)@s', $bytes, $keys);
+        preg_match('@/ParentTree (\d+) 0 R@', $bytes, $pt);
+        preg_match('@\n'.$pt[1].' 0 obj\s*<< /Nums \[(.*?)\] >>@s', $bytes, $nums);
+        self::assertCount(2, $keys[1]);
+        foreach ($keys[1] as $key) {
+            self::assertSame(1, preg_match('@(?:^|\s)'.$key.' (\d+) 0 R@', $nums[1], $target));
+            self::assertSame($linkId, (int) $target[1]);
+        }
+    }
+
     /** @return array<int, array{S: string, K: string}> struct elements by object id */
     private static function structElements(string $bytes): array
     {

@@ -362,7 +362,7 @@ final class Document
      * carry mcid = null plus a list of child element indexes. Hierarchy
      * lives in the structure tree — marked-content sequences never nest.
      *
-     * @var list<array{type: string, mcid: ?int, page: Page, altText?: ?string, parent: ?int, children: list<int>, objr?: int, attributes?: string, holdsLink?: bool}>
+     * @var list<array{type: string, mcid: ?int, page: Page, altText?: ?string, parent: ?int, children: list<int>, objrs?: list<int>, attributes?: string}>
      */
     private array $structElements = [];
 
@@ -374,9 +374,10 @@ final class Document
     private array $structContainerStack = [];
 
     /**
-     * structElement index → /StructParent number tree key for tagged Link
-     * annotations. Used to wire the /Link annot back to its StructElem in
-     * the ParentTree.
+     * /StructParent number tree key of each tagged Link annotation → the
+     * index of its struct element. Used to wire the /Link annot back to its
+     * StructElem in the ParentTree; a Link element can hold several
+     * annotations, e.g. a link that wraps onto a second line.
      *
      * @var array<int, int>
      */
@@ -421,10 +422,13 @@ final class Document
      *
      * $attributes is the element's attribute object (/A): an owner under
      * 'O' and its attributes, e.g. ['O' => 'Table', 'Scope' => 'Column']
-     * for a column header cell (ISO 32000-1 §14.8.5). String values are
-     * written as names, numbers as numbers.
+     * for a column header cell (ISO 32000-1 §14.8.5), or a list of such
+     * objects for several owners. Strings are written as names, except
+     * Summary and Desc (text strings); numbers as numbers, bools as
+     * booleans, lists as arrays (BBox, BorderColor; Headers as a list of
+     * element IDs).
      *
-     * @param  array<string, string|int|float>  $attributes
+     * @param  array<array-key, mixed>  $attributes
      */
     public function addStructElement(string $type, int $mcid, Page $page, ?string $altText = null, array $attributes = []): void
     {
@@ -435,7 +439,7 @@ final class Document
         $this->structElements[] = [
             'type' => $type, 'mcid' => $mcid, 'page' => $page,
             'altText' => $altText, 'parent' => $parent, 'children' => [],
-            'attributes' => self::structAttributes($attributes),
+            'attributes' => $this->structAttributes($attributes),
         ];
         if ($parent !== null) {
             $this->structElements[$parent]['children'][] = $idx;
@@ -448,7 +452,7 @@ final class Document
      * list of child elements, so MCID sequences never nest.
      * $attributes as for addStructElement() — e.g. a TH container's scope.
      *
-     * @param  array<string, string|int|float>  $attributes
+     * @param  array<array-key, mixed>  $attributes
      */
     public function beginStructContainer(string $type, Page $page, array $attributes = []): void
     {
@@ -459,7 +463,7 @@ final class Document
         $this->structElements[] = [
             'type' => $type, 'mcid' => null, 'page' => $page,
             'altText' => null, 'parent' => $parent, 'children' => [],
-            'attributes' => self::structAttributes($attributes),
+            'attributes' => $this->structAttributes($attributes),
         ];
         if ($parent !== null) {
             $this->structElements[$parent]['children'][] = $idx;
@@ -480,9 +484,11 @@ final class Document
      * here, in reading order. Inside an open Link container (opened with
      * beginStructContainer('Link', ...) around the link's text) the
      * annotation joins that element, so it holds both the text and the
-     * annotation, as PDF/UA asks (ISO 14289-1 §7.18.5). Otherwise a Link
-     * element is added under the innermost open container.
+     * annotation, as PDF/UA asks (ISO 14289-1 §7.18.5); every annotation
+     * placed there joins it, as for a link that wraps onto another line.
+     * Otherwise a Link element is added under the innermost open container.
      *
+     * Each link is placed once: placing the same annotation again throws.
      * Links that are not placed keep their default: a Link element at the
      * end of the root. Does nothing on an untagged document.
      */
@@ -499,15 +505,15 @@ final class Document
         if ($pageIndex === false) {
             throw new \LogicException('placeLinkInStructure() was given a page of another document.');
         }
+        $annotation = $annotations - 1;
+        if (isset($this->placedLinks[(int) $pageIndex][$annotation])) {
+            throw new \LogicException('placeLinkInStructure(): the last link on this page is already placed; add the next link first.');
+        }
         $parent = $this->structContainerStack === []
             ? null
             : $this->structContainerStack[count($this->structContainerStack) - 1];
-        // One annotation per Link container: a second link inside it gets
-        // an element of its own.
-        if ($parent !== null && $this->structElements[$parent]['type'] === 'Link'
-            && ! ($this->structElements[$parent]['holdsLink'] ?? false)) {
+        if ($parent !== null && $this->structElements[$parent]['type'] === 'Link') {
             $idx = $parent;
-            $this->structElements[$parent]['holdsLink'] = true;
         } else {
             $idx = count($this->structElements);
             $this->structElements[] = [
@@ -518,43 +524,90 @@ final class Document
                 $this->structElements[$parent]['children'][] = $idx;
             }
         }
-        $this->placedLinks[(int) $pageIndex][$annotations - 1] = $idx;
+        $this->placedLinks[(int) $pageIndex][$annotation] = $idx;
     }
 
     /**
-     * An attribute object as a PDF dictionary, or '' for none.
-     *
-     * @param  array<string, string|int|float>  $attributes
+     * Attributes written as text strings; every other string is a name.
+     * Headers is an array of element IDs, written as byte strings.
      */
-    private static function structAttributes(array $attributes): string
+    private const STRUCT_TEXT_ATTRIBUTES = ['Summary' => true, 'Desc' => true];
+
+    /**
+     * An attribute object as a PDF dictionary, an array of them for a list
+     * of objects, or '' for none.
+     *
+     * @param  array<array-key, mixed>  $attributes
+     */
+    private function structAttributes(array $attributes): string
     {
         if ($attributes === []) {
             return '';
+        }
+        if (array_is_list($attributes)) {
+            $objects = [];
+            foreach ($attributes as $object) {
+                if (! is_array($object) || $object === []) {
+                    throw new \InvalidArgumentException('A list of struct attribute objects takes one array per object.');
+                }
+                $objects[] = $this->structAttributes($object);
+            }
+
+            return '['.implode(' ', $objects).']';
         }
         if (! isset($attributes['O'])) {
             throw new \InvalidArgumentException('A struct attribute object needs an owner under \'O\' (e.g. Table, List, Layout).');
         }
         $entries = [];
         foreach ($attributes as $key => $value) {
-            if (preg_match('/^[A-Za-z][A-Za-z0-9]*$/', $key) !== 1) {
+            if (! is_string($key) || preg_match('/^[A-Za-z][A-Za-z0-9]*$/', $key) !== 1) {
                 throw new \InvalidArgumentException(sprintf('Invalid struct attribute name "%s".', $key));
             }
-            if (is_string($value)) {
-                if (preg_match('/^[A-Za-z][A-Za-z0-9]*$/', $value) !== 1) {
-                    throw new \InvalidArgumentException(sprintf('Invalid value "%s" for struct attribute %s: expected a name.', $value, $key));
-                }
-                $entries[] = '/'.$key.' /'.$value;
-            } elseif (is_int($value)) {
-                $entries[] = '/'.$key.' '.$value;
-            } else {
-                if (! is_finite($value)) {
-                    throw new \InvalidArgumentException(sprintf('Struct attribute %s must be finite.', $key));
-                }
-                $entries[] = '/'.$key.' '.rtrim(rtrim(sprintf('%.4F', $value), '0'), '.');
-            }
+            $entries[] = '/'.$key.' '.$this->structAttributeValue($key, $value);
         }
 
         return '<< '.implode(' ', $entries).' >>';
+    }
+
+    private function structAttributeValue(string $key, mixed $value): string
+    {
+        if (is_array($value)) {
+            if (! array_is_list($value)) {
+                throw new \InvalidArgumentException(sprintf('Struct attribute %s takes a list for an array value.', $key));
+            }
+            $items = [];
+            foreach ($value as $item) {
+                $items[] = $key === 'Headers' && is_string($item)
+                    ? $this->pdfString($item)
+                    : $this->structAttributeValue($key, $item);
+            }
+
+            return '['.implode(' ', $items).']';
+        }
+        if (is_bool($value)) {
+            return $value ? 'true' : 'false';
+        }
+        if (is_int($value)) {
+            return (string) $value;
+        }
+        if (is_float($value)) {
+            if (! is_finite($value)) {
+                throw new \InvalidArgumentException(sprintf('Struct attribute %s must be finite.', $key));
+            }
+
+            return rtrim(rtrim(sprintf('%.4F', $value), '0'), '.');
+        }
+        if (! is_string($value)) {
+            throw new \InvalidArgumentException(sprintf('Struct attribute %s takes a string, number, bool or list, %s given.', $key, get_debug_type($value)));
+        }
+        if (isset(self::STRUCT_TEXT_ATTRIBUTES[$key])) {
+            return $this->pdfTextString($value);
+        }
+        if (preg_match('/^[A-Za-z][A-Za-z0-9]*$/', $value) !== 1) {
+            throw new \InvalidArgumentException(sprintf('Invalid value "%s" for struct attribute %s: expected a name.', $value, $key));
+        }
+
+        return '/'.$value;
     }
 
     /**
@@ -564,11 +617,15 @@ final class Document
      * too) and sets DisplayDocTitle, so viewers show the title rather than
      * the file name.
      *
-     * The document needs a title (metadata(title: ...)); toBytes() throws
-     * without one. Everything else PDF/UA asks of the content is the
-     * caller's: a struct element for all real content and artifacts for
-     * the rest, alt text on figures, a description on links, /Lang
-     * (setLang()), headings in sequence, embedded fonts.
+     * The document needs a title (metadata(title: ...)) and a language
+     * (setLang()); toBytes() throws without them, and with markup
+     * annotations or form fields, which are not tagged yet. Everything else
+     * PDF/UA asks of the content is the caller's: a struct element for all
+     * real content and artifacts for the rest, alt text on figures, a
+     * description on links, headings in sequence, embedded fonts.
+     *
+     * Only the low-level writer tags content this way; the layout Engine's
+     * output is not PDF/UA yet.
      */
     public function enablePdfUa(): self
     {
@@ -584,6 +641,27 @@ final class Document
     public function isPdfUa(): bool
     {
         return $this->pdfUaPart !== null;
+    }
+
+    /**
+     * What a PDF/UA document needs and this writer cannot supply on its own.
+     * Markup annotations and form widgets would need Annot and Form struct
+     * elements (ISO 14289-1 §7.18.1, §7.18.4), which are not written yet, so
+     * a document claiming PDF/UA with them would not be one.
+     */
+    private function assertPdfUaWritable(): void
+    {
+        if (trim($this->infoEntries()['Title'] ?? '') === '') {
+            throw new \LogicException('PDF/UA requires a document title — set it with metadata(title: ...).');
+        }
+        if (trim($this->lang ?? '') === '') {
+            throw new \LogicException('PDF/UA requires the document language — set it with setLang(...).');
+        }
+        foreach ($this->pages as $page) {
+            if ($page->markupAnnotations() !== [] || $page->formFields() !== []) {
+                throw new \LogicException('PDF/UA does not support markup annotations or form fields yet: they are not placed in the structure tree.');
+            }
+        }
     }
 
     /**
@@ -1103,8 +1181,8 @@ final class Document
             // (the spec requires ≥ 1 page in the page tree).
             $this->addPage();
         }
-        if ($this->pdfUaPart !== null && trim($this->infoEntries()['Title'] ?? '') === '') {
-            throw new \LogicException('PDF/UA requires a document title — set it with metadata(title: ...).');
+        if ($this->pdfUaPart !== null) {
+            $this->assertPdfUaWritable();
         }
 
         // XRef streams auto-disabled with PKCS#7 signing — the signing path
@@ -1442,19 +1520,19 @@ final class Document
                 if ($this->tagged) {
                     $structIdx = $placedOnPage[$annIndex] ?? null;
                     if ($structIdx !== null) {
-                        $this->structElements[$structIdx]['objr'] = $linkAnnotId;
+                        $this->structElements[$structIdx]['objrs'][] = $linkAnnotId;
                     } else {
                         $structIdx = count($this->structElements);
                         $this->structElements[] = [
                             'type' => 'Link',
                             'mcid' => null,
                             'page' => $page,
-                            'objr' => $linkAnnotId,
+                            'objrs' => [$linkAnnotId],
                             'parent' => null,
                             'children' => [],
                         ];
                     }
-                    $this->structParentLinkKeys[$structIdx] = $structParentKey;
+                    $this->structParentLinkKeys[$structParentKey] = $structIdx;
                 }
             }
             // Markup annotations (Text/Highlight/Underline/StrikeOut/FreeText).
@@ -1738,7 +1816,8 @@ final class Document
 
         // Tagged PDF — StructTreeRoot + StructElem children + MarkInfo dict.
         $taggedRef = '';
-        if ($this->tagged && $this->structElements !== []) {
+        // PDF/UA requires a structure tree, even an empty one.
+        if ($this->tagged && ($this->structElements !== [] || $this->pdfUaPart !== null)) {
             $structRootId = $writer->reserveObject();
             // Two passes: reserve an object id per element first, so /P
             // (parent) and /K (children) can cross-reference; then emit.
@@ -1767,18 +1846,19 @@ final class Document
                 if (! empty($elem['altText'])) {
                     $altPart = ' /Alt '.$this->pdfTextString((string) $elem['altText']);
                 }
-                if (! empty($elem['objr']) && $elem['children'] === []) {
-                    $kPart = sprintf('<< /Type /OBJR /Obj %d 0 R >>', $elem['objr']);
+                $objrs = array_map(
+                    fn (int $annotId) => sprintf('<< /Type /OBJR /Obj %d 0 R >>', $annotId),
+                    $elem['objrs'] ?? [],
+                );
+                if (count($objrs) === 1 && $elem['children'] === []) {
+                    $kPart = $objrs[0];
                 } elseif ($elem['mcid'] === null) {
                     $kids = array_map(
                         fn (int $childIdx) => sprintf('%d 0 R', $elemIds[$childIdx]),
                         array_values(array_filter($elem['children'], fn (int $c) => isset($elemIds[$c]))),
                     );
-                    // A Link container holds its text and its annotation.
-                    if (! empty($elem['objr'])) {
-                        $kids[] = sprintf('<< /Type /OBJR /Obj %d 0 R >>', $elem['objr']);
-                    }
-                    $kPart = '['.implode(' ', $kids).']';
+                    // A Link container holds its text and its annotations.
+                    $kPart = '['.implode(' ', [...$kids, ...$objrs]).']';
                 } else {
                     $kPart = (string) $elem['mcid'];
                 }
@@ -1791,7 +1871,7 @@ final class Document
                     $childIds[] = $elemId;
                 }
 
-                if ($elem['mcid'] !== null && empty($elem['objr'])) {
+                if ($elem['mcid'] !== null && empty($elem['objrs'])) {
                     $pageIdx = array_search($elem['page'], $this->pages, true);
                     if ($pageIdx !== false) {
                         $structLeavesPerPage[$pageIdx] ??= [];
@@ -1813,7 +1893,7 @@ final class Document
             // Per-Link /StructParent entries — map key to single struct
             // elem reference (NOT an array; OBJR convention).
             $maxParentKey = count($this->pages);
-            foreach ($this->structParentLinkKeys as $structIdx => $key) {
+            foreach ($this->structParentLinkKeys as $key => $structIdx) {
                 $elemId = $elemIds[$structIdx] ?? null;
                 if ($elemId !== null) {
                     $parentTreeNums[] = "$key $elemId 0 R";

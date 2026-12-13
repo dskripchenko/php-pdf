@@ -74,4 +74,47 @@ final class StructAttributesTest extends TestCase
         $this->expectException(\InvalidArgumentException::class);
         $pdf->addStructElement('TH', 0, $page, attributes: ['O' => 'Table', 'Scope' => 'Column >> /K 99']);
     }
+
+    #[Test]
+    public function lists_text_strings_and_booleans_take_their_pdf_types(): void
+    {
+        $pdf = PdfDocument::new(compressStreams: false);
+        $pdf->enableTagged();
+        $page = $pdf->addPage();
+        $pdf->beginStructContainer('Table', $page, ['O' => 'Table', 'Summary' => 'Sales (Q3) by region']);
+        $pdf->addStructElement('TD', $page->nextMcid(), $page, attributes: ['O' => 'Table', 'Headers' => ['h1', 'h2']]);
+        $pdf->addStructElement('Figure', $page->nextMcid(), $page, attributes: ['O' => 'Layout', 'BBox' => [10, 20.5, 110, 80], 'BorderColor' => [0, 0.5, 1]]);
+        $pdf->addStructElement('P', $page->nextMcid(), $page, attributes: ['O' => 'PrintField', 'Role' => 'cb', 'Checked' => true]);
+        $pdf->endStructContainer();
+        $bytes = $pdf->toBytes();
+
+        self::assertStringContainsString('/A << /O /Table /Summary (Sales \(Q3\) by region) >>', $bytes);
+        self::assertStringContainsString('/A << /O /Table /Headers [(h1) (h2)] >>', $bytes);
+        self::assertStringContainsString('/A << /O /Layout /BBox [10 20.5 110 80] /BorderColor [0 0.5 1] >>', $bytes);
+        self::assertStringContainsString('/A << /O /PrintField /Role /cb /Checked true >>', $bytes);
+    }
+
+    #[Test]
+    public function several_owners_write_an_array_of_attribute_objects(): void
+    {
+        $pdf = PdfDocument::new(compressStreams: false);
+        $pdf->enableTagged();
+        $page = $pdf->addPage();
+        $pdf->addStructElement('TH', $page->nextMcid(), $page, attributes: [
+            ['O' => 'Table', 'Scope' => 'Row'],
+            ['O' => 'Layout', 'TextAlign' => 'Center'],
+        ]);
+
+        self::assertStringContainsString('/A [<< /O /Table /Scope /Row >> << /O /Layout /TextAlign /Center >>]', $pdf->toBytes());
+    }
+
+    #[Test]
+    public function a_value_of_another_type_is_rejected(): void
+    {
+        $pdf = PdfDocument::new();
+        $page = $pdf->addPage();
+
+        $this->expectException(\InvalidArgumentException::class);
+        $pdf->addStructElement('P', 0, $page, attributes: ['O' => 'Layout', 'Width' => new \stdClass]);
+    }
 }

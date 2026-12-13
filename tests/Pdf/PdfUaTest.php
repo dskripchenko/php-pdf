@@ -80,6 +80,7 @@ final class PdfUaTest extends TestCase
         $pdf->enablePdfA(new PdfAConfig(self::icc(), part: PdfAConfig::PART_2, conformance: PdfAConfig::CONFORMANCE_U));
         $pdf->enablePdfUa();
         $pdf->metadata(title: 'Annual report');
+        $pdf->setLang('en');
         $pdf->addPage();
         $bytes = $pdf->toBytes();
 
@@ -130,6 +131,47 @@ final class PdfUaTest extends TestCase
         $pdf->addPage();
 
         self::assertStringNotContainsString('/Type /Metadata', $pdf->toBytes());
+    }
+
+    #[Test]
+    public function a_document_without_a_language_throws(): void
+    {
+        $pdf = PdfDocument::new();
+        $pdf->enablePdfUa();
+        $pdf->metadata(title: 'Annual report');
+        $pdf->addPage();
+
+        $this->expectException(\LogicException::class);
+        $this->expectExceptionMessage('language');
+        $pdf->toBytes();
+    }
+
+    #[Test]
+    public function a_markup_annotation_throws(): void
+    {
+        $pdf = self::document();
+        $pdf->addPage()->addTextAnnotation(10, 10, 'A note');
+
+        $this->expectException(\LogicException::class);
+        $this->expectExceptionMessage('markup annotations or form fields');
+        $pdf->toBytes();
+    }
+
+    #[Test]
+    public function a_form_field_throws(): void
+    {
+        $pdf = self::document();
+        $pdf->addPage()->addFormField('text', 'name', 10, 10, 100, 20);
+
+        $this->expectException(\LogicException::class);
+        $this->expectExceptionMessage('markup annotations or form fields');
+        $pdf->toBytes();
+    }
+
+    #[Test]
+    public function a_document_with_no_tagged_content_still_has_a_structure_tree(): void
+    {
+        self::assertMatchesRegularExpression('@/StructTreeRoot \d+ 0 R@', self::document()->toBytes());
     }
 
     private static function document(): PdfDocument
