@@ -2834,7 +2834,7 @@ final class Document
         switch ($ann['kind']) {
             case 'text':
                 return sprintf(
-                    '<< /Type /Annot /Subtype /Text /Rect %s%s%s%s /Name /%s >>',
+                    '<< /Type /Annot /Subtype /Text /Rect %s /F 4%s%s%s /Name /%s >>',
                     $rect, $contentsPart, $titlePart, $colorPart, $ann['icon'],
                 );
             case 'highlight':
@@ -2858,7 +2858,7 @@ final class Document
                 );
 
                 return sprintf(
-                    '<< /Type /Annot /Subtype /%s /Rect %s /QuadPoints %s%s%s >>',
+                    '<< /Type /Annot /Subtype /%s /Rect %s /F 4 /QuadPoints %s%s%s >>',
                     $subtype, $rect, $qp, $contentsPart, $colorPart,
                 );
             case 'freetext':
@@ -2877,7 +2877,7 @@ final class Document
                 $da = sprintf('(/Helv %s Tf %s)', $this->fmt($fontSize), $daColor);
 
                 return sprintf(
-                    '<< /Type /Annot /Subtype /FreeText /Rect %s%s /DA %s >>',
+                    '<< /Type /Annot /Subtype /FreeText /Rect %s /F 4%s /DA %s >>',
                     $rect, $contentsPart, $da,
                 );
             case 'square':
@@ -2892,7 +2892,7 @@ final class Document
                 }
 
                 return sprintf(
-                    '<< /Type /Annot /Subtype /%s /Rect %s%s%s%s%s >>',
+                    '<< /Type /Annot /Subtype /%s /Rect %s /F 4%s%s%s%s >>',
                     $subtype, $rect, $colorPart, $icPart, $bs, $contentsPart,
                 );
             case 'line':
@@ -2903,12 +2903,12 @@ final class Document
                 $bs = sprintf(' /BS << /Type /Border /W %s /S /S >>', $this->fmt((float) $ann['borderWidth']));
 
                 return sprintf(
-                    '<< /Type /Annot /Subtype /Line /Rect %s%s%s%s%s >>',
+                    '<< /Type /Annot /Subtype /Line /Rect %s /F 4%s%s%s%s >>',
                     $rect, $linePart, $colorPart, $bs, $contentsPart,
                 );
             case 'stamp':
                 return sprintf(
-                    '<< /Type /Annot /Subtype /Stamp /Rect %s /Name /%s%s >>',
+                    '<< /Type /Annot /Subtype /Stamp /Rect %s /F 4 /Name /%s%s >>',
                     $rect, $ann['stampName'], $contentsPart,
                 );
             case 'ink':
@@ -2924,7 +2924,7 @@ final class Document
                 $bs = sprintf(' /BS << /Type /Border /W %s /S /S >>', $this->fmt((float) $ann['borderWidth']));
 
                 return sprintf(
-                    '<< /Type /Annot /Subtype /Ink /Rect %s%s%s%s%s >>',
+                    '<< /Type /Annot /Subtype /Ink /Rect %s /F 4%s%s%s%s >>',
                     $rect, $inkList, $colorPart, $bs, $contentsPart,
                 );
             case 'polygon':
@@ -2944,7 +2944,7 @@ final class Document
                 $bs = sprintf(' /BS << /Type /Border /W %s /S /S >>', $this->fmt((float) $ann['borderWidth']));
 
                 return sprintf(
-                    '<< /Type /Annot /Subtype /%s /Rect %s%s%s%s%s%s >>',
+                    '<< /Type /Annot /Subtype /%s /Rect %s /F 4%s%s%s%s%s >>',
                     $subtype, $rect, $verticesPart, $colorPart, $icPart, $bs, $contentsPart,
                 );
             default:

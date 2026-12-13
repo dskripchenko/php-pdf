@@ -9,8 +9,9 @@ use PHPUnit\Framework\Attributes\Test;
 use PHPUnit\Framework\TestCase;
 
 /**
- * Links and form widgets carry /F 4 (Print), so they print with the page and
- * meet PDF/A (ISO 19005-1 §6.5.3, -2 §6.3.2), which requires the flag.
+ * Links, form widgets and markup annotations carry /F 4 (Print), so they print
+ * with the page and meet PDF/A (ISO 19005-1 §6.5.3, -2 §6.3.2), which requires
+ * the flag.
  */
 final class AnnotationPrintFlagTest extends TestCase
 {
@@ -51,10 +52,38 @@ final class AnnotationPrintFlagTest extends TestCase
         }
     }
 
+    #[Test]
+    public function every_kind_of_markup_annotation_is_printable(): void
+    {
+        $pdf = PdfDocument::new(compressStreams: false);
+        $page = $pdf->addPage();
+        $page->addTextAnnotation(10, 10, 'Note');
+        $page->addHighlightAnnotation(10, 30, 50, 10);
+        $page->addUnderlineAnnotation(10, 50, 50, 10);
+        $page->addStrikeOutAnnotation(10, 70, 50, 10);
+        $page->addSquareAnnotation(10, 90, 50, 10);
+        $page->addCircleAnnotation(10, 110, 50, 10);
+        $page->addStampAnnotation(10, 130, 50, 10);
+        $page->addInkAnnotation([[[10, 150], [60, 160]]]);
+        $page->addPolygonAnnotation([[10, 170], [60, 170], [35, 190]]);
+        $page->addPolyLineAnnotation([[10, 200], [60, 210], [80, 200]]);
+        $page->addLineAnnotation(10, 220, 60, 220);
+        $page->addFreeTextAnnotation(10, 240, 100, 20, 'Free text');
+        $markup = self::annotations(
+            $pdf->toBytes(),
+            'Text|Highlight|Underline|StrikeOut|Square|Circle|Stamp|Ink|Polygon|PolyLine|Line|FreeText',
+        );
+
+        self::assertCount(12, $markup);
+        foreach ($markup as $annotation) {
+            self::assertStringContainsString('/F 4', $annotation);
+        }
+    }
+
     /** @return list<string> */
     private static function annotations(string $bytes, string $subtype): array
     {
-        preg_match_all('@<< /Type /Annot /Subtype /'.$subtype.'\b.*?>>\s*endobj@s', $bytes, $m);
+        preg_match_all('@<< /Type /Annot /Subtype /(?:'.$subtype.')\b.*?>>\s*endobj@s', $bytes, $m);
 
         return $m[0];
     }
