@@ -116,4 +116,25 @@ final class ObjectImporterTest extends TestCase
         // Back on the main source, already-imported objects are still deduplicated.
         self::assertSame($root->number, $importer->importObject($rootRef->number)->number);
     }
+
+    #[Test]
+    public function switching_back_to_a_source_keeps_its_dedup_map(): void
+    {
+        $a = ReaderDocument::fromBytes($this->sourcePdf(1));
+        $b = ReaderDocument::fromBytes($this->sourcePdf(1));
+        $rootRef = $a->trailer()->get('Root');
+        self::assertInstanceOf(PdfReference::class, $rootRef);
+
+        $importer = new ObjectImporter();
+        $importer->useSource($a);
+        $first = $importer->importObject($rootRef->number);
+        $importer->useSource($b);
+        $fromB = $importer->importObject($rootRef->number);
+        $importer->useSource($a);
+        $count = $importer->count();
+
+        self::assertNotSame($first->number, $fromB->number, 'same number in another source is a different object');
+        self::assertSame($first->number, $importer->importObject($rootRef->number)->number);
+        self::assertSame($count, $importer->count());
+    }
 }

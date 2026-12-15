@@ -21,7 +21,9 @@ use Dskripchenko\PhpPdf\Pdf\Reader\ReaderDocument;
  *
  * A per-source dedup map preserves object sharing and breaks reference cycles:
  * a new ID is reserved *before* the object's contents are imported, so a cycle
- * back to it resolves to that reserved ID.
+ * back to it resolves to that reserved ID. Each source keeps its own map for
+ * the importer's lifetime, so switching sources and back does not copy shared
+ * objects (fonts, images) again.
  */
 final class ObjectImporter
 {
@@ -35,6 +37,14 @@ final class ObjectImporter
 
     private ?ReaderDocument $source = null;
 
+    /**
+     * Saved dedup maps of inactive sources, keyed by spl_object_id(). A source
+     * with a non-empty map is kept alive by $origins, so its id is not reused.
+     *
+     * @var array<int, array<int,int>>
+     */
+    private array $sourceMaps = [];
+
     /** @var array<int, array{ReaderDocument, int}> newId → the source object it was imported from */
     private array $origins = [];
 
@@ -43,12 +53,11 @@ final class ObjectImporter
 
     /**
      * Switch the active source. Object-number dedup is scoped per source, since
-     * numbers collide across documents.
+     * numbers collide across documents; returning to a source resumes its map.
      */
     public function useSource(ReaderDocument $source): void
     {
-        $this->source = $source;
-        $this->sourceMap = [];
+        $this->switchTo($source);
     }
 
     /**
@@ -63,14 +72,21 @@ final class ObjectImporter
     public function withSource(ReaderDocument $source, callable $import): mixed
     {
         $savedSource = $this->source;
-        $savedMap = $this->sourceMap;
-        $this->useSource($source);
+        $this->switchTo($source);
         try {
             return $import($this);
         } finally {
-            $this->source = $savedSource;
-            $this->sourceMap = $savedMap;
+            $this->switchTo($savedSource);
         }
+    }
+
+    private function switchTo(?ReaderDocument $source): void
+    {
+        if ($this->source !== null) {
+            $this->sourceMaps[spl_object_id($this->source)] = $this->sourceMap;
+        }
+        $this->source = $source;
+        $this->sourceMap = $source !== null ? ($this->sourceMaps[spl_object_id($source)] ?? []) : [];
     }
 
     /**
