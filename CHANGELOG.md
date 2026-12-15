@@ -6,6 +6,8 @@ versioning follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [1.30.2] — 2026-12-15
+
 ### Fixed
 - `PdfMerger` copies objects shared by several pages of one source (fonts,
   images) into the output once, instead of once per page, so merged files
