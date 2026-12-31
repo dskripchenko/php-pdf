@@ -1734,11 +1734,7 @@ final class SvgRenderer
             $argLength = strcspn($d, $letters, $pos + 1);
             $args = trim(substr($d, $pos + 1, $argLength));
             $pos += 1 + $argLength;
-            $nums = $args === '' ? [] : preg_split('@[\s,]+|(?<=[0-9.])-@', $args);
-            if ($nums === false) {
-                $nums = [];
-            }
-            $nums = array_values(array_map('floatval', array_filter($nums, fn ($n) => $n !== '')));
+            $nums = self::pathNumbers($op, $args);
             $isRel = ctype_lower($op);
             $opUp = strtoupper($op);
 
@@ -1907,6 +1903,34 @@ final class SvgRenderer
                     break;
             }
         }
+    }
+
+    /** A number as SVG writes it: it ends where the next character cannot continue it. */
+    private const NUMBER = '[+-]?(?:\d+\.?\d*|\.\d+)(?:[eE][+-]?\d+)?';
+
+    /**
+     * The arguments of one path command. SVG needs no separator where a
+     * number cannot go on, and minifiers leave it out: "10-5" is 10 and -5,
+     * ".5.5" is .5 twice. The two flags of an arc are one digit each, so
+     * "a3 3 0 11-6 0" has the flags 1 and 1.
+     *
+     * @return list<float>
+     */
+    private static function pathNumbers(string $op, string $args): array
+    {
+        if ($op !== 'A' && $op !== 'a') {
+            preg_match_all('@'.self::NUMBER.'@', $args, $m);
+
+            return array_map('floatval', $m[0]);
+        }
+        $n = '[\s,]*('.self::NUMBER.')';
+        preg_match_all('@\G'.$n.$n.$n.'[\s,]*([01])[\s,]*([01])'.$n.$n.'@', $args, $arcs, PREG_SET_ORDER);
+        $nums = [];
+        foreach ($arcs as $arc) {
+            array_push($nums, ...array_map('floatval', array_slice($arc, 1)));
+        }
+
+        return $nums;
     }
 
     /**
