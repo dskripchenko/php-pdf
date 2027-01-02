@@ -251,10 +251,10 @@ final class SvgRenderer
         $srcW = (float) ($xml['width'] ?? 100);
         $srcH = (float) ($xml['height'] ?? 100);
         if (isset($xml['viewBox'])) {
-            $parts = preg_split('@\s+@', trim((string) $xml['viewBox']));
-            if ($parts !== false && count($parts) >= 4) {
-                $srcW = (float) $parts[2];
-                $srcH = (float) $parts[3];
+            $box = self::numberList((string) $xml['viewBox']);
+            if (count($box) >= 4) {
+                $srcW = $box[2];
+                $srcH = $box[3];
             }
         }
         if ($srcW <= 0) {
