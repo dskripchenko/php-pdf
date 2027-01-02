@@ -6,6 +6,8 @@ versioning follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [1.30.3] — 2027-01-02
+
 ### Fixed
 - SVG path data without separators, as minifiers and icon sets write it, is
   read as SVG defines it. `10-5` lost its minus sign, `.5.5` was one number,
