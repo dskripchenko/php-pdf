@@ -6,6 +6,11 @@ versioning follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Fixed
+- A `viewBox` separated by commas alone, as in `viewBox="0,0,24,24"`, is
+  read as SVG defines it. It was ignored, so the drawing came out at the
+  wrong scale.
+
 ## [1.30.3] — 2027-01-02
 
 ### Fixed
