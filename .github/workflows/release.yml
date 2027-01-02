@@ -1,0 +1,70 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - 'v*'
+      - '[0-9]*'
+  # Backfills a release that was missed: run it from the Actions tab with the tag.
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Existing tag to publish a release for
+        required: true
+
+permissions:
+  contents: read
+
+jobs:
+  release:
+    name: GitHub release
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    env:
+      TAG: ${{ inputs.tag || github.ref_name }}
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ env.TAG }}
+
+      - name: Skip when the release exists
+        id: exists
+        run: |
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            echo "A release for $TAG already exists."
+            echo "skip=true" >> "$GITHUB_OUTPUT"
+          fi
+
+      # The notes are the tag's own section of CHANGELOG.md, so a tag whose
+      # section is missing stops here instead of publishing an empty release.
+      - name: Notes from the changelog
+        if: steps.exists.outputs.skip != 'true'
+        run: |
+          version="${TAG#v}"
+          awk -v v="$version" '
+            /^## / {
+              if (found) exit
+              h = $2
+              gsub(/[\[\]]/, "", h)
+              sub(/^v/, "", h)
+              if (h == v) found = 1
+              next
+            }
+            found { print }
+          ' CHANGELOG.md > "$RUNNER_TEMP/notes.md"
+          if ! grep -q '[^[:space:]]' "$RUNNER_TEMP/notes.md"; then
+            echo "::error::CHANGELOG.md has no section for $version"
+            exit 1
+          fi
+
+      - name: Publish the release
+        if: steps.exists.outputs.skip != 'true'
+        run: |
+          flags=""
+          case "$TAG" in *-*) flags="--prerelease" ;; esac
+          # Creating a release in the web UI pushes the tag too, and the two can
+          # reach this job in either order.
+          gh release create "$TAG" --verify-tag --title "$TAG" --notes-file "$RUNNER_TEMP/notes.md" $flags \
+            || gh release view "$TAG" >/dev/null 2>&1
