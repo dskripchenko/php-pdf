@@ -30,6 +30,14 @@ final class SvgRenderer
     public const MAX_USE_COPIES = 50_000;
 
     /**
+     * A number as SVG writes it: it ends where the next character cannot
+     * continue it. The quantifiers are possessive so that a run of digits is
+     * never split to fill a number that is missing: "a5 5 0 0 1 10" has no
+     * end point and is dropped, it does not become an arc ending at 1 0.
+     */
+    private const NUMBER = '[+-]?+(?:\d++\.?+\d*+|\.\d++)(?:[eE][+-]?+\d++)?+';
+
+    /**
      * @return array{0: int, 1: int, 2: int}|null
      */
     private static function namedColorRgb(string $name): ?array
@@ -1904,9 +1912,6 @@ final class SvgRenderer
             }
         }
     }
-
-    /** A number as SVG writes it: it ends where the next character cannot continue it. */
-    private const NUMBER = '[+-]?(?:\d+\.?\d*|\.\d+)(?:[eE][+-]?\d+)?';
 
     /**
      * The arguments of one path command. SVG needs no separator where a

@@ -39,6 +39,22 @@ final class SvgCompactPathTest extends TestCase
         self::assertStringContainsString("10 80 m\n20 85 l\n", self::draw('M10 20l10-5'));
     }
 
+    /** @return iterable<string, array{string, string}> */
+    public static function cutArcs(): iterable
+    {
+        yield 'an arc without its last number' => ['M0 0a5 5 0 0 1 10', 'M0 0'];
+        yield 'the same, compact' => ['M0 0a5 5 0 01-10', 'M0 0'];
+        yield 'a run of digits is one number' => ['M0 0a1111111111', 'M0 0'];
+        yield 'the second arc is cut' => ['M0 0a5 5 0 0 1 10 0 5 5 0 0 1 10', 'M0 0a5 5 0 0 1 10 0'];
+    }
+
+    #[Test]
+    #[DataProvider('cutArcs')]
+    public function an_arc_that_is_cut_short_is_dropped(string $cut, string $whole): void
+    {
+        self::assertSame(self::draw($whole), self::draw($cut));
+    }
+
     private static function draw(string $d): string
     {
         $page = PdfDocument::new()->addPage(customDimensionsPt: [100, 100]);
