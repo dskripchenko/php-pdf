@@ -765,9 +765,7 @@ final class SvgRenderer
         }
         foreach ($matches as $m) {
             $op = strtolower($m[1]);
-            $argsRaw = preg_split('@[\s,]+@', trim($m[2])) ?: [];
-            $args = array_map('floatval', array_values(array_filter($argsRaw, fn ($s) => $s !== '')));
-            $T = self::transformMatrix($op, $args);
+            $T = self::transformMatrix($op, self::numberList($m[2]));
             if ($T === null) {
                 continue;
             }
@@ -909,16 +907,12 @@ final class SvgRenderer
     private static function renderPolygonXY(\SimpleXMLElement $el, Page $page, callable $px, callable $py, bool $closed, float $scaleX): void
     {
         $pointsAttr = (string) ($el['points'] ?? '');
-        $tokens = preg_split('@[\s,]+@', trim($pointsAttr));
-        if ($tokens === false) {
-            return;
-        }
-        $tokens = array_values(array_filter($tokens, fn ($t) => $t !== ''));
+        $numbers = self::numberList($pointsAttr);
         $pts = [];
         $userPoints = [];
-        for ($i = 0; $i + 1 < count($tokens); $i += 2) {
-            $sx = (float) $tokens[$i];
-            $sy = (float) $tokens[$i + 1];
+        for ($i = 0; $i + 1 < count($numbers); $i += 2) {
+            $sx = $numbers[$i];
+            $sy = $numbers[$i + 1];
             $userPoints[] = [$sx, $sy];
             $pts[] = [$px($sx, $sy), $py($sx, $sy)];
         }
@@ -1649,14 +1643,10 @@ final class SvgRenderer
      */
     private static function parsePoints(string $raw, callable $tx, callable $ty): array
     {
-        $tokens = preg_split('@[\s,]+@', trim($raw));
-        if ($tokens === false) {
-            return [];
-        }
-        $tokens = array_values(array_filter($tokens, fn ($t) => $t !== ''));
+        $numbers = self::numberList($raw);
         $out = [];
-        for ($i = 0; $i + 1 < count($tokens); $i += 2) {
-            $out[] = [$tx((float) $tokens[$i]), $ty((float) $tokens[$i + 1])];
+        for ($i = 0; $i + 1 < count($numbers); $i += 2) {
+            $out[] = [$tx($numbers[$i]), $ty($numbers[$i + 1])];
         }
 
         return $out;
@@ -1914,6 +1904,19 @@ final class SvgRenderer
     }
 
     /**
+     * Every number of a list as SVG writes it, with or without separators:
+     * "10-5" is 10 and -5, ".5.5" is .5 twice.
+     *
+     * @return list<float>
+     */
+    private static function numberList(string $list): array
+    {
+        preg_match_all('@'.self::NUMBER.'@', $list, $m);
+
+        return array_map('floatval', $m[0]);
+    }
+
+    /**
      * The arguments of one path command. SVG needs no separator where a
      * number cannot go on, and minifiers leave it out: "10-5" is 10 and -5,
      * ".5.5" is .5 twice. The two flags of an arc are one digit each, so
@@ -1924,9 +1927,7 @@ final class SvgRenderer
     private static function pathNumbers(string $op, string $args): array
     {
         if ($op !== 'A' && $op !== 'a') {
-            preg_match_all('@'.self::NUMBER.'@', $args, $m);
-
-            return array_map('floatval', $m[0]);
+            return self::numberList($args);
         }
         $n = '[\s,]*('.self::NUMBER.')';
         preg_match_all('@\G'.$n.$n.$n.'[\s,]*([01])[\s,]*([01])'.$n.$n.'@', $args, $arcs, PREG_SET_ORDER);
