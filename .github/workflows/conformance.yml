@@ -14,7 +14,7 @@ jobs:
 
     steps:
       - name: Checkout
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
 
       - name: Setup PHP
         uses: shivammathur/setup-php@v2
@@ -24,7 +24,7 @@ jobs:
           coverage: none
 
       - name: Setup Java (veraPDF requires a JRE)
-        uses: actions/setup-java@v4
+        uses: actions/setup-java@v6
         with:
           distribution: temurin
           java-version: '17'
@@ -33,7 +33,7 @@ jobs:
         run: composer install --prefer-dist --no-interaction --no-progress
 
       - name: Cache fonts
-        uses: actions/cache@v4
+        uses: actions/cache@v6
         with:
           path: .cache/fonts
           key: fonts-liberation-2.1.5-amiri-droid-ss3
@@ -61,7 +61,7 @@ jobs:
 
       - name: Upload conformance reports
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: conformance-pdfa
           path: build/conformance/
@@ -72,7 +72,7 @@ jobs:
 
     steps:
       - name: Checkout
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
 
       - name: Setup PHP
         uses: shivammathur/setup-php@v2
@@ -88,7 +88,7 @@ jobs:
         run: composer install --prefer-dist --no-interaction --no-progress
 
       - name: Cache fonts
-        uses: actions/cache@v4
+        uses: actions/cache@v6
         with:
           path: .cache/fonts
           key: fonts-liberation-2.1.5-amiri-droid-ss3
@@ -97,7 +97,7 @@ jobs:
         run: bash scripts/fetch-fonts.sh
 
       - name: Cache CMYK ICC profile
-        uses: actions/cache@v4
+        uses: actions/cache@v6
         with:
           path: .cache/icc
           key: icc-cgats21-crpc1
@@ -117,7 +117,7 @@ jobs:
 
       - name: Upload conformance reports
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: conformance-pdfx
           path: |
@@ -130,7 +130,7 @@ jobs:
 
     steps:
       - name: Checkout
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
 
       - name: Setup PHP
         uses: shivammathur/setup-php@v2
@@ -146,7 +146,7 @@ jobs:
         run: composer install --prefer-dist --no-interaction --no-progress
 
       - name: Cache fonts
-        uses: actions/cache@v4
+        uses: actions/cache@v6
         with:
           path: .cache/fonts
           key: fonts-liberation-2.1.5-amiri-droid-ss3
@@ -174,7 +174,7 @@ jobs:
 
       - name: Upload torture set and renders
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: torture-set
           path: |
@@ -187,7 +187,7 @@ jobs:
 
     steps:
       - name: Checkout
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
 
       - name: Setup PHP
         uses: shivammathur/setup-php@v2
@@ -203,7 +203,7 @@ jobs:
         run: composer install --prefer-dist --no-interaction --no-progress
 
       - name: Cache fonts
-        uses: actions/cache@v4
+        uses: actions/cache@v6
         with:
           path: .cache/fonts
           key: fonts-liberation-2.1.5-amiri-droid-ss3
@@ -223,7 +223,7 @@ jobs:
 
       - name: Upload renders and diffs
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: visual-regression
           path: build/visual/

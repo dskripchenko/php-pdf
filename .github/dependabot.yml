@@ -1,0 +1,27 @@
+version: 2
+
+updates:
+  # Floating tags such as @v7 move on their own inside a major; this entry is for
+  # the next major and for the SHA-pinned references, which never move by themselves.
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly
+    groups:
+      actions:
+        patterns:
+          - "*"
+
+  # A library ships without composer.lock, so "widen" is what lets a new major
+  # of a dependency show up as a change to the constraint, not as a replaced one.
+  - package-ecosystem: composer
+    directory: /
+    schedule:
+      interval: monthly
+    open-pull-requests-limit: 3
+    versioning-strategy: widen
+    groups:
+      minor-and-patch:
+        update-types:
+          - minor
+          - patch
