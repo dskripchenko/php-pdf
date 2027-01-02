@@ -6,6 +6,15 @@ versioning follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Fixed
+- SVG path data without separators, as minifiers and icon sets write it, is
+  read as SVG defines it. `10-5` lost its minus sign, `.5.5` was one number,
+  and the flags of an arc such as `a3 3 0 11-6 0` were read as part of the
+  next numbers, so icons drew as broken shapes.
+- The same for the `points` of `<polyline>` and `<polygon>` and for the
+  arguments of `transform`: `points="0 0 10-5"` lost its minus sign, and
+  `translate(10-5)` moved the shape by 10 only.
+
 ## [1.30.2] — 2026-12-15
 
 ### Fixed
